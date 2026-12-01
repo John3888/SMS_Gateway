@@ -1,9 +1,18 @@
+import type { Metadata } from "next";
+import { IBM_Plex_Sans } from "next/font/google";
+import Sidebar from "@/components/Sidebar";
 import "./globals.css";
-export const metadata = { title: "Gateway Monitor | SMS administration" };
-export default function Layout({ children }: { children: React.ReactNode }) {
+
+const plex = IBM_Plex_Sans({ subsets: ["latin"], weight: ["400", "500", "600"], variable: "--font-plex" });
+export const metadata: Metadata = { title: "SMS Gateway Admin" };
+
+export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en">
-      <body>{children}</body>
+    <html lang="en" className={plex.variable}>
+      <body className="font-sans md:flex">
+        <Sidebar />
+        <main className="min-w-0 flex-1 p-5 md:p-8">{children}</main>
+      </body>
     </html>
   );
 }

@@ -23,6 +23,54 @@ export function createAudit(applications: string[], admin: NonNullable<ReturnTyp
       ].sort(),
     );
   });
+  router.get("/summary", async (_req, res) => {
+    const now = new Date();
+    const hour = 60 * 60 * 1000;
+    const firstHour = Math.floor(now.getTime() / hour) - 23;
+    const since = new Date(firstHour * hour);
+
+    await pending;
+    const [groups, hourlyEvents, historicalApps] = await Promise.all([
+      db.requestRecord.groupBy({
+        by: ["application", "status"],
+        where: { created: { gte: since } },
+        _count: { _all: true },
+      }),
+      db.requestEvent.findMany({
+        where: {
+          at: { gte: since },
+          status: { in: ["submitted", "failed", "expired", "cancelled", "unknown"] },
+        },
+        select: { at: true, status: true },
+      }),
+      db.requestRecord.findMany({ distinct: ["application"], select: { application: true } }),
+    ]);
+
+    const appNames = [...new Set([...applications, ...historicalApps.map((item) => item.application)])].sort();
+    const appStats = new Map(appNames.map((application) => [application, { application, requests: 0, sent: 0, failed: 0, pending: 0 }]));
+    for (const group of groups) {
+      const stats = appStats.get(group.application)!;
+      const count = group._count._all;
+      stats.requests += count;
+      if (group.status === "submitted") stats.sent += count;
+      else if (["failed", "expired", "cancelled", "unknown"].includes(group.status)) stats.failed += count;
+      else stats.pending += count;
+    }
+
+    const hours = Array.from({ length: 24 }, (_, index) => ({
+      at: new Date((firstHour + index) * hour).toISOString(), sent: 0, failed: 0,
+    }));
+    for (const event of hourlyEvents) {
+      const index = Math.floor(event.at.getTime() / hour) - firstHour;
+      if (index < 0 || index >= hours.length) continue;
+      const bucket = hours[index];
+      if (!bucket) continue;
+      if (event.status === "submitted") bucket.sent++;
+      else bucket.failed++;
+    }
+
+    res.json({ generatedAt: now.toISOString(), writeFailed, applications: [...appStats.values()], hours });
+  });
   router.get("/requests", async (req, res) => {
     pruneQueue();
     const application =

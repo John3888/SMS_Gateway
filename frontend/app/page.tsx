@@ -1,1 +1,5 @@
-export {default} from "@/components/AdminPanel";
+import Dashboard from "@/components/Dashboard";
+
+export default function Home() {
+  return <Dashboard />;
+}

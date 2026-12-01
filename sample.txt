@@ -1,0 +1,57 @@
+SMS_GATEWAY_URL=https://sms.jgccorporatesolutions.com/api/v1/sms
+SMS_GATEWAY_API_KEY=YnjXajIwkiohMFyqnq7Uw4ekQF3KLqhTZV8CEEQyRUGedvANdjfrtLueJ946FnMV
+SMS_WEBHOOK_SECRET=iIDtWwkSQK1182XKXjGS2TQCMpvV7MHQ
+
+
+const express = require("express");
+const { createHmac, timingSafeEqual } = require("node:crypto");
+
+const app = express();
+const port = process.env.PORT || 3000;
+const gatewayUrl = process.env.SMS_GATEWAY_URL;
+const gatewayKey = process.env.SMS_GATEWAY_API_KEY;
+const webhookSecret = process.env.SMS_WEBHOOK_SECRET;
+
+app.post(
+  "/webhooks/sms",
+  express.raw({ type: "application/json" }),
+  (req, res) => {
+    const received = req.get("X-Gateway-Signature") || "";
+    const expected =
+      "sha256=" +
+      createHmac("sha256", webhookSecret).update(req.body).digest("hex");
+
+    const receivedBuffer = Buffer.from(received);
+    const expectedBuffer = Buffer.from(expected);
+
+    if (
+      receivedBuffer.length !== expectedBuffer.length ||
+      !timingSafeEqual(receivedBuffer, expectedBuffer)
+    ) {
+      return res.sendStatus(401);
+    }
+
+    const event = JSON.parse(req.body.toString("utf8"));
+
+    // Save/process this event in your app. Deduplicate using event.event_id.
+    console.log("SMS result:", {
+      event_id: event.event_id,
+      job_id: event.job_id,
+      status: event.status,
+      error: event.error,
+    });
+
+    return res.sendStatus(200);
+  }
+);
+
+
+sample api request:
+
+{
+  "phone": "+639621988159",
+  "message": "Test sms from sms-gateway",
+  "idempotency_key": "Test-001"
+}
+
+
