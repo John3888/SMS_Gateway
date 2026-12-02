@@ -5,7 +5,8 @@ services:
     image: ghcr.io/john3888/sms-gateway-api:latest
     restart: unless-stopped
     env_file:
-      - .env
+      - path: ./backend/.env
+        required: true
       - path: ./backend/.env.docker
         required: false
     environment:
@@ -13,7 +14,7 @@ services:
       PORT: "5400"
       APP_KEYS_FILE: "/app/app-keys.json"
     volumes:
-      - ./app-keys.json:/app/app-keys.json:ro
+      - ./backend/app-keys.json:/app/app-keys.json:ro
     extra_hosts:
       - "host.docker.internal:host-gateway"
     command: >
@@ -23,8 +24,6 @@ services:
       exec node dist/src/server.js'
     ports:
       - "127.0.0.1:5400:5400"
-    networks:
-      - mysqldb-nt-network
 
 
   frontend:
@@ -34,8 +33,6 @@ services:
       - backend
     ports:
       - "127.0.0.1:3400:3400"
-    networks:
-      - mysqldb-nt-network
 
   caddy:
     image: caddy:2-alpine
@@ -51,12 +48,6 @@ services:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
       - caddy_config:/config
-    networks:
-      - mysqldb-nt-network
-
-networks:
-  mysqldb-nt-network:
-    external: true
 
 volumes:
   caddy_data:

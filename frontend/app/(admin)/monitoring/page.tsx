@@ -11,7 +11,6 @@ export default function Monitoring() {
     <div className="mx-auto max-w-6xl space-y-6">
       <header>
         <h1 className="text-2xl font-semibold tracking-tight">Monitoring</h1>
-        <p className="text-sm text-ink/60">Load balance and expiry per application, soonest expiry first.</p>
       </header>
 
       <section className="grid gap-4 md:grid-cols-2">

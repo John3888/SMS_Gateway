@@ -1,5 +1,191 @@
-import Dashboard from "@/components/Dashboard";
+"use client";
 
-export default function Home() {
-  return <Dashboard />;
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { Activity, Clock3, LogOut, RefreshCw, Send, CircleCheck, CircleX, Hourglass } from "lucide-react";
+import { adminGet, SessionExpired } from "@/services/admin.services";
+import { logout } from "@/services/auth.service";
+import type { DashboardSummary } from "@/types/dashboard.types";
+
+const number = (value: number) => value.toLocaleString("en-US");
+const percent = (value: number, total: number) => `${total ? ((value / total) * 100).toFixed(1) : "0.0"}%`;
+
+export default function DashboardPage() {
+  const router = useRouter();
+  const pathname = usePathname();
+  const [authenticated, setAuthenticated] = useState(false);
+  const [ready, setReady] = useState(false);
+  const [summary, setSummary] = useState<DashboardSummary | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    const controller = new AbortController();
+    adminGet<{ authenticated: boolean }>("authentication/session", controller.signal)
+      .then(({ authenticated: hasSession }) => setAuthenticated(hasSession))
+      .catch((cause) => {
+        if (!controller.signal.aborted && !(cause instanceof SessionExpired)) {
+          setError(cause instanceof Error ? cause.message : "Could not connect to the gateway.");
+        }
+      })
+      .finally(() => { if (!controller.signal.aborted) setReady(true); });
+    return () => controller.abort();
+  }, []);
+
+  useEffect(() => {
+    if (ready && !authenticated) router.replace(`/login?next=${encodeURIComponent(pathname || "/")}`);
+  }, [authenticated, pathname, ready, router]);
+
+  const refresh = useCallback(async (signal?: AbortSignal) => {
+    setLoading(true);
+    try {
+      const result = await adminGet<DashboardSummary>("summary", signal);
+      if (!signal?.aborted) { setSummary(result); setError(""); }
+    } catch (cause) {
+      if (signal?.aborted) return;
+      if (cause instanceof SessionExpired) { setAuthenticated(false); setSummary(null); }
+      setError(cause instanceof Error ? cause.message : "Could not load dashboard data.");
+    } finally {
+      if (!signal?.aborted) setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!authenticated) return;
+    const controller = new AbortController();
+    void refresh(controller.signal);
+    const timer = setInterval(() => void refresh(controller.signal), 15000);
+    return () => { controller.abort(); clearInterval(timer); };
+  }, [authenticated, refresh]);
+
+  const totals = useMemo(() => (summary?.applications ?? []).reduce(
+    (sum, app) => ({ requests: sum.requests + app.requests, sent: sum.sent + app.sent, failed: sum.failed + app.failed, pending: sum.pending + app.pending }),
+    { requests: 0, sent: 0, failed: 0, pending: 0 },
+  ), [summary]);
+  const maxHour = Math.max(1, ...(summary?.hours ?? []).map((hour) => hour.sent + hour.failed));
+
+  async function signOut() {
+    try { await logout(); setAuthenticated(false); setSummary(null); setError(""); router.replace("/login"); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : "Sign-out failed."); }
+  }
+
+  if (!ready || !authenticated) return (
+    <div className="mx-auto flex min-h-[60vh] max-w-6xl items-center justify-center">
+      <div className="flex items-center gap-3 rounded-2xl border border-line bg-white px-5 py-4 text-sm text-ink/65 shadow-sm">
+        <span className="h-2 w-2 animate-pulse rounded-full bg-sent" />
+        {ready ? "Taking you to sign in…" : "Checking gateway session…"}
+      </div>
+    </div>
+  );
+
+  const stats = [
+    { label: "Messages submitted", value: totals.sent, note: `${percent(totals.sent, totals.requests)} delivery rate`, icon: CircleCheck, style: "dashboard-stat--sent" },
+    { label: "Unsuccessful", value: totals.failed, note: "Failed, expired, cancelled, or unknown", icon: CircleX, style: "dashboard-stat--failed" },
+    { label: "Total requests", value: totals.requests, note: `${number(totals.pending)} currently in progress`, icon: Send, style: "dashboard-stat--total" },
+  ];
+
+  return (
+    <div className="dashboard-page mx-auto max-w-[1440px] space-y-7">
+      <header className="dashboard-heading flex flex-col justify-between gap-5 sm:flex-row sm:items-end">
+        <div>
+          <div className="mb-3 flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.17em] text-sent/80">
+            <span className="h-1.5 w-1.5 rounded-full bg-sent" /> Gateway overview
+          </div>
+          <h1 className="text-3xl font-semibold tracking-[-0.045em] text-ink sm:text-[2.6rem]">Dashboard</h1>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="mr-2 flex items-center gap-2 text-xs text-ink/50">
+            <Clock3 className="h-3.5 w-3.5" /> {summary ? `Updated ${new Date(summary.generatedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : "Waiting for data"}
+          </span>
+          <button type="button" onClick={() => void refresh()} disabled={loading} className="inline-flex h-10 items-center gap-2 rounded-xl border border-line bg-white px-3.5 text-sm font-medium text-ink shadow-sm transition hover:border-sent/30 hover:bg-[#f8fbf9] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sent/30 disabled:cursor-wait disabled:opacity-60">
+            <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} /> {loading ? "Refreshing" : "Refresh"}
+          </button>
+          <button type="button" onClick={() => void signOut()} className="inline-flex h-10 items-center gap-2 rounded-xl px-3 text-sm font-medium text-ink/60 transition hover:bg-white hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sent/30">
+            <LogOut className="h-4 w-4" /> Sign out
+          </button>
+        </div>
+      </header>
+
+      {error && <p role="alert" className="flex items-center gap-3 rounded-2xl border border-failed/15 bg-[#fff4f1] px-4 py-3.5 text-sm text-failed"><CircleX className="h-4 w-4 shrink-0" />{error}</p>}
+      {summary?.writeFailed && <p role="status" className="rounded-2xl border border-warn/15 bg-[#fff8e9] px-4 py-3.5 text-sm text-warn">Some request history could not be saved, so the totals may be incomplete.</p>}
+
+      <section aria-label="Message summary" className="grid gap-4 lg:grid-cols-3">
+        {stats.map(({ label, value, note, icon: Icon, style }, index) => (
+          <article key={label} className={`dashboard-stat ${style} dashboard-reveal`} style={{ animationDelay: `${index * 75}ms` }}>
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <p className="text-sm font-medium text-ink/65">{label}</p>
+                <p className="mt-3 font-mono text-[2.15rem] font-medium leading-none tracking-[-0.07em] text-ink sm:text-[2.45rem]">{summary ? number(value) : "—"}</p>
+              </div>
+              <span className="dashboard-stat-icon"><Icon className="h-[19px] w-[19px]" strokeWidth={1.8} /></span>
+            </div>
+            <div className="mt-5 flex items-center justify-between border-t border-ink/[0.07] pt-3.5">
+              <p className="text-xs text-ink/55">{note}</p>
+            </div>
+          </article>
+        ))}
+      </section>
+
+      <section className="dashboard-panel dashboard-reveal" style={{ animationDelay: "180ms" }}>
+        <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
+          <div>
+            <div className="flex items-center gap-2">
+              <span className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-[#e6f2ee] text-sent"><Activity className="h-4 w-4" /></span>
+              <h2 className="text-base font-semibold tracking-tight text-ink">Message activity</h2>
+            </div>
+          </div>
+          <div className="flex items-center gap-4 pl-10 sm:pl-0">
+            <span className="flex items-center gap-2 text-xs font-medium text-ink/60"><i className="h-2.5 w-2.5 rounded-[3px] bg-sent" /> Submitted</span>
+            <span className="flex items-center gap-2 text-xs font-medium text-ink/60"><i className="h-2.5 w-2.5 rounded-[3px] bg-failed" /> Unsuccessful</span>
+            <span className="hidden rounded-lg bg-[#f3f6f3] px-2.5 py-1.5 text-[11px] font-medium text-ink/50 sm:inline-flex">24 HOURS</span>
+          </div>
+        </div>
+        <div className="dashboard-chart mt-6" role="img" aria-label="Submitted and unsuccessful message results for each of the last 24 hours">
+          <div className="dashboard-chart-grid" aria-hidden="true"><i /><i /><i /><i /></div>
+          <div className="dashboard-chart-bars">
+            {(summary?.hours ?? []).map((item) => {
+                const at = new Date(item.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+              return (
+                <div key={item.at} className="dashboard-chart-column" title={`${at}: ${number(item.sent)} submitted, ${number(item.failed)} unsuccessful`}>
+                  <div className="dashboard-bar-track">
+                    {item.sent > 0 && <div className="dashboard-bar-sent" style={{ height: `${(item.sent / maxHour) * 100}%` }} />}
+                    {item.failed > 0 && <div className="dashboard-bar-failed" style={{ height: `${(item.failed / maxHour) * 100}%` }} />}
+                  </div>
+                </div>
+              );
+            })}
+            {!summary && Array.from({ length: 24 }, (_, i) => <div key={i} className="dashboard-chart-column" aria-hidden="true"><div className="dashboard-bar-track"><div className="dashboard-bar-skeleton" style={{ height: `${18 + ((i * 37) % 68)}%` }} /></div></div>)}
+          </div>
+        </div>
+        <div className="mt-3 flex justify-between pl-0.5 text-[11px] font-medium tabular-nums text-ink/45"><span>24h ago</span><span>18h</span><span>12h</span><span>6h</span><span>Now</span></div>
+        {summary?.hours.every((item) => item.sent === 0 && item.failed === 0) && <p className="mt-4 rounded-xl bg-[#f5f7f4] px-4 py-3 text-center text-sm text-ink/55">No completed messages recorded in this period.</p>}
+      </section>
+
+      <section className="dashboard-panel dashboard-reveal overflow-hidden p-0" style={{ animationDelay: "260ms" }}>
+        <div className="flex flex-col justify-between gap-3 px-5 py-5 sm:flex-row sm:items-center sm:px-6">
+          <div>
+            <div className="flex items-center gap-2"><span className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-[#edf1ed] text-ink/70"><Send className="h-4 w-4" /></span><h2 className="text-base font-semibold tracking-tight text-ink">Requests by application</h2></div>
+          </div>
+          <span className="ml-10 w-fit rounded-lg border border-line px-2.5 py-1.5 text-[11px] font-semibold tabular-nums text-ink/55">{summary ? `${summary.applications.length} ${summary.applications.length === 1 ? "APP" : "APPS"}` : "—"}</span>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[650px] text-sm">
+            <thead className="bg-[#f7f8f5] text-left text-[10px] font-semibold uppercase tracking-[0.12em] text-ink/50"><tr className="border-y border-line/80">
+              <th className="px-6 py-3.5">Application</th><th className="px-4 py-3.5 text-right">Requests</th><th className="px-4 py-3.5 text-right">Submitted</th><th className="px-4 py-3.5 text-right">Unsuccessful</th><th className="px-6 py-3.5">Delivery rate</th>
+            </tr></thead>
+            <tbody>
+              {summary?.applications.map((app) => <tr key={app.application} className="border-b border-line/70 last:border-0 transition-colors hover:bg-[#fafbf9]">
+                <td className="px-6 py-4"><span className="flex items-center gap-3"><span className="flex h-8 w-8 items-center justify-center rounded-[9px] bg-[#eef3ef] text-[11px] font-semibold uppercase text-sent">{app.application.slice(0, 1)}</span><span className="font-medium text-ink">{app.application}</span></span></td>
+                <td className="px-4 py-4 text-right font-mono text-[13px] tabular-nums text-ink/70">{number(app.requests)}</td><td className="px-4 py-4 text-right font-mono text-[13px] tabular-nums text-sent">{number(app.sent)}</td><td className="px-4 py-4 text-right font-mono text-[13px] tabular-nums text-failed">{number(app.failed)}</td>
+                <td className="px-6 py-4"><div className="flex min-w-36 items-center gap-3"><div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[#e9ede8]"><div className="h-full rounded-full bg-sent transition-[width] duration-500" style={{ width: percent(app.sent, app.requests) }} /></div><span className="w-10 text-right font-mono text-xs tabular-nums text-ink/60">{percent(app.sent, app.requests)}</span></div></td>
+              </tr>)}
+              {summary?.applications.length === 0 && <tr><td colSpan={5} className="px-6 py-12 text-center"><span className="mx-auto flex h-10 w-10 items-center justify-center rounded-xl bg-[#f1f4f0] text-ink/45"><Hourglass className="h-4 w-4" /></span><p className="mt-3 font-medium text-ink/75">No application activity yet</p><p className="mt-1 text-xs text-ink/50">Applications and request history will appear here.</p></td></tr>}
+              {!summary && <tr><td colSpan={5} className="px-6 py-8 text-center text-sm text-ink/50">Loading gateway activity…</td></tr>}
+            </tbody>
+          </table>
+        </div>
+      </section>
+      {/* <footer className="flex flex-col justify-between gap-2 pb-1 text-[11px] text-ink/40 sm:flex-row sm:items-center"><span>SMS Gateway <span className="mx-1.5">/</span> Admin console</span><span>Activity refreshes automatically every 15 seconds</span></footer> */}
+    </div>
+  );
 }

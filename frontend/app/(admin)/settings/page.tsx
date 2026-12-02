@@ -18,7 +18,6 @@ export default function Settings() {
     <div className="mx-auto max-w-3xl space-y-6">
       <header>
         <h1 className="text-2xl font-semibold tracking-tight">Settings</h1>
-        <p className="text-sm text-ink/60">Alert rules and application access.</p>
       </header>
 
       <section className="space-y-4 rounded-lg border border-line bg-white p-5">
