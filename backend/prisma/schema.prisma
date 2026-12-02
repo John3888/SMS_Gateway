@@ -9,9 +9,6 @@ model RequestRecord {
   id String @id @db.Char(36)
   application String @db.VarChar(191)
   status String @db.VarChar(16)
-  number String @db.VarChar(16)
-  message String @db.VarChar(400)
-  sentat DateTime? @db.DateTime(3)
   created DateTime @db.DateTime(3)
   updated DateTime @db.DateTime(3)
   events RequestEvent[]
