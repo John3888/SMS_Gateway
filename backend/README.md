@@ -142,7 +142,7 @@ The request waits up to 20 seconds for this job's result:
 
 All other HTTP API routes require the application's bearer key. The ESP32 uses the separate `DEVICE_KEY` for its WebSocket handshake. Both trailing-slash forms work. Job IDs/status URLs are server-generated; another application's records return 404. The readiness value is a recent device report, not a guarantee that the next SMS will succeed.
 
-Numbers must be international `+countrycode...` strings. Messages support 1-70 BMP characters; multipart messages and non-BMP emoji are unsupported. Optional `ttl_seconds` (60-86400; default 3600) limits time waiting queued. Claimed/sending work is never automatically reassigned or expired.
+Numbers must be international `+countrycode...` strings. Messages support 1-134 BMP characters and are sent as one SMS up to 70 characters or as two concatenated UCS-2 segments above 70 characters (67 characters per segment). NUL and non-BMP emoji are unsupported. Optional `ttl_seconds` (60-86400; default 3600) limits time waiting queued. Claimed/sending work is never automatically reassigned or expired.
 
 For retries, use the same `Idempotency-Key` header or `idempotency_key` field and identical phone, text and TTL. If both key locations are supplied they must match. The compatibility routes generate a key when absent; then every separate POST is a new job. The canonical route requires a key. Keys are 1-64 ASCII letters, digits, hyphens or underscores. Changing `wait_ms` does not change the SMS identity.
 

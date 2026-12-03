@@ -17,12 +17,12 @@ export function validateSms(data: SmsInput): ValidatedSms {
   const chars = [...message];
   if (
     !chars.length ||
-    chars.length > 70 ||
+    chars.length > 134 ||
     chars.some(
       (c) => !c.codePointAt(0) || c.codePointAt(0)! > 0xffff || /^[\uD800-\uDFFF]$/.test(c),
     )
   )
-    throw new AppError(422, "Use 1-70 BMP characters; NUL and non-BMP emoji unsupported");
+    throw new AppError(422, "Use 1-134 BMP characters; NUL and non-BMP emoji unsupported");
   const ttl = data.ttl_seconds ?? 3600;
   if (typeof ttl !== "number" || !Number.isInteger(ttl) || ttl < 60 || ttl > 86400)
     throw new AppError(422, "ttl_seconds must be 60-86400");

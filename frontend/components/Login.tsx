@@ -1,13 +1,11 @@
 "use client";
 
 import { useState } from "react";
-import { useRouter } from "next/navigation";
 import { login } from "@/services/auth.service";
 
 const inputClass = "mt-1 w-full rounded-md border border-line bg-white px-3 py-2.5 text-sm outline-none focus-visible:ring-2 focus-visible:ring-sent/40";
 
 export default function Login() {
-  const router = useRouter();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -21,7 +19,7 @@ export default function Login() {
       await login(username, password);
       const requestedPath = new URLSearchParams(window.location.search).get("next") ?? "/";
       const destination = requestedPath.startsWith("/") && !requestedPath.startsWith("//") ? requestedPath : "/";
-      router.replace(destination);
+      window.location.replace(destination);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Sign-in failed.");
       setSubmitting(false);
