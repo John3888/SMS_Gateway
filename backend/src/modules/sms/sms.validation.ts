@@ -4,6 +4,31 @@ import type { SmsInput, ValidatedSms } from "./sms.types.js";
 
 export const SMS_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
+const GSM7_BASIC = new Set([
+  ...Array.from({ length: 32 }, (_, i) => String.fromCharCode(0x20 + i)),
+  "@", ..."ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_",
+  ..."£$¥èéùìòÇ\nØø\rÅåΔΦΓΛΩΠΨΣΘΞÆæßÉ¤¡ÄÖÑÜ§¿äöñüà",
+]);
+const GSM7_EXTENSION = new Set(["\f", "^", "{", "}", "\\", "[", "]", "~", "|", "€"]);
+
+function gsm7SegmentCount(message: string): number | null {
+  const units: number[] = [];
+  let septets = 0;
+  for (const character of message) {
+    if (GSM7_BASIC.has(character)) { septets++; units.push(1); }
+    else if (GSM7_EXTENSION.has(character)) { septets += 2; units.push(2); }
+    else return null;
+  }
+  if (septets <= 160) return 1;
+  let segments = 1;
+  let segmentSeptets = 0;
+  for (const length of units) {
+    if (segmentSeptets + length > 153) { segments++; segmentSeptets = 0; }
+    segmentSeptets += length;
+  }
+  return segments;
+}
+
 export function validateSms(data: SmsInput): ValidatedSms {
   const { phone, message, idempotency_key } = data;
   if (
@@ -15,14 +40,15 @@ export function validateSms(data: SmsInput): ValidatedSms {
   if (!/^\+[1-9][0-9]{1,14}$/.test(phone) || !SMS_ID.test(idempotency_key))
     throw new AppError(422, "Invalid phone or idempotency_key");
   const chars = [...message];
+  const gsm7Segments = gsm7SegmentCount(message);
   if (
     !chars.length ||
-    chars.length > 134 ||
+    (gsm7Segments === null ? chars.length > 134 : gsm7Segments > 2) ||
     chars.some(
       (c) => !c.codePointAt(0) || c.codePointAt(0)! > 0xffff || /^[\uD800-\uDFFF]$/.test(c),
     )
   )
-    throw new AppError(422, "Use 1-134 BMP characters; NUL and non-BMP emoji unsupported");
+    throw new AppError(422, "GSM-7 messages are limited to two segments; other BMP messages to 134 UCS-2 characters; NUL and emoji unsupported");
   const ttl = data.ttl_seconds ?? 3600;
   if (typeof ttl !== "number" || !Number.isInteger(ttl) || ttl < 60 || ttl > 86400)
     throw new AppError(422, "ttl_seconds must be 60-86400");
