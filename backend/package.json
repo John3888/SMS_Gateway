@@ -8,6 +8,8 @@
   },
   "scripts": {
     "setup": "tsx scripts/setup.ts",
+    "admin:create": "tsx scripts/create-admin.ts",
+    "admin:migrate-env": "tsx scripts/migrate-admin-env.ts",
     "dev": "tsx watch src/server.ts",
     "build": "tsc",
     "typecheck": "tsc --noEmit",

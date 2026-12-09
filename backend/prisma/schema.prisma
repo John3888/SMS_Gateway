@@ -15,6 +15,50 @@ model RequestRecord {
   @@index([application, created])
   @@index([created])
 }
+
+model AdminUser {
+  id String @id @default(uuid()) @db.Char(36)
+  username String @unique @db.VarChar(191)
+  passwordHash String @db.Char(128)
+  passwordSalt String @db.Char(32)
+  isActive Boolean @default(true)
+  createdAt DateTime @default(now()) @db.DateTime(3)
+  updatedAt DateTime @updatedAt @db.DateTime(3)
+  @@index([isActive])
+}
+
+model Subscription {
+  id String @id @default(uuid()) @db.Char(36)
+  startDate DateTime @db.Date
+  durationDays Int
+  smsTotal Int
+  smsRemaining Int
+  warnDays Int
+  warnBelowPercent Int
+  unlimited Boolean @default(false)
+  alertPhone String @db.VarChar(20)
+  status String @default("active") @db.VarChar(16)
+  createdAt DateTime @default(now()) @db.DateTime(3)
+  updatedAt DateTime @updatedAt @db.DateTime(3)
+  alerts SubscriptionAlert[]
+  @@index([status, startDate])
+  @@index([createdAt])
+}
+
+model SubscriptionAlert {
+  id Int @id @default(autoincrement())
+  subscriptionId String @db.Char(36)
+  subscription Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  kind String @db.VarChar(24)
+  scheduledAt DateTime @db.DateTime(3)
+  status String @default("pending") @db.VarChar(16)
+  attempts Int @default(0)
+  jobId String? @db.Char(36)
+  error String? @db.VarChar(400)
+  sentAt DateTime? @db.DateTime(3)
+  @@unique([subscriptionId, kind])
+  @@index([status, scheduledAt])
+}
 model RequestEvent {
   id Int @id @default(autoincrement())
   requestId String @db.Char(36)

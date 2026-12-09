@@ -2,10 +2,12 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { Activity, Clock3, LogOut, RefreshCw, Send, CircleCheck, CircleX, Hourglass } from "lucide-react";
-import { adminGet, SessionExpired } from "@/services/admin.services";
+import { Activity, Clock3, LogOut, RefreshCw, Send, CircleCheck, CircleX, Hourglass, CardSim, Settings2 } from "lucide-react";
+import { adminGet, adminRequest, SessionExpired } from "@/services/admin.services";
 import { logout } from "@/services/auth.service";
 import type { DashboardSummary } from "@/types/dashboard.types";
+import { defaultSubscription, subscriptionStatus, type Subscription, type SubscriptionAlert, type SubscriptionBundle } from "@/lib/subscription";
+import Link from "next/link";
 
 const number = (value: number) => value.toLocaleString("en-US");
 const percent = (value: number, total: number) => `${total ? ((value / total) * 100).toFixed(1) : "0.0"}%`;
@@ -18,6 +20,9 @@ export default function DashboardPage() {
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [subscription, setSubscription] = useState<Subscription>(defaultSubscription);
+  const [subscriptionHistory, setSubscriptionHistory] = useState<SubscriptionBundle["history"]>([]);
+  const [subscriptionAlerts, setSubscriptionAlerts] = useState<SubscriptionAlert[]>([]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -58,6 +63,30 @@ export default function DashboardPage() {
     return () => { controller.abort(); clearInterval(timer); };
   }, [authenticated, refresh]);
 
+  useEffect(() => {
+    if (!authenticated) return;
+    const controller = new AbortController();
+    const syncSubscription = () => adminRequest<SubscriptionBundle>("subscriptions", { signal: controller.signal })
+      .then(({ current, history }) => {
+        if (controller.signal.aborted) return;
+        setSubscriptionHistory(history);
+        setSubscriptionAlerts(current?.alerts ?? []);
+        setSubscription(current ? {
+          startDate: current.startDate.slice(0, 10), durationDays: current.durationDays,
+          smsTotal: current.smsTotal, smsRemaining: current.smsRemaining, warnDays: current.warnDays,
+          warnBelowPercent: current.warnBelowPercent, unlimited: current.unlimited, alertPhone: current.alertPhone,
+        } : defaultSubscription);
+      })
+      .catch((cause) => {
+        if (controller.signal.aborted) return;
+        if (cause instanceof SessionExpired) setAuthenticated(false);
+        else setError(cause instanceof Error ? cause.message : "Could not load SIM monitoring.");
+      });
+    void syncSubscription();
+    const timer = setInterval(() => void syncSubscription(), 60000);
+    return () => { controller.abort(); clearInterval(timer); };
+  }, [authenticated]);
+
   const totals = useMemo(() => (summary?.applications ?? []).reduce(
     (sum, app) => ({ requests: sum.requests + app.requests, sent: sum.sent + app.sent, failed: sum.failed + app.failed, pending: sum.pending + app.pending }),
     { requests: 0, sent: 0, failed: 0, pending: 0 },
@@ -77,6 +106,8 @@ export default function DashboardPage() {
       </div>
     </div>
   );
+
+  const load = subscriptionStatus(subscription);
 
   const stats = [
     { label: "Messages submitted", value: totals.sent, note: `${percent(totals.sent, totals.requests)} delivery rate`, icon: CircleCheck, style: "dashboard-stat--sent" },
@@ -106,8 +137,44 @@ export default function DashboardPage() {
         </div>
       </header>
 
+      <nav aria-label="Dashboard sections" className="flex flex-wrap items-center gap-1 border-y border-line py-2">
+        <span className="mr-2 hidden text-[10px] font-semibold uppercase tracking-[.14em] text-ink/40 sm:inline">Jump to</span>
+        <a href="#subscription-status" className="rounded-md px-3 py-2 text-xs font-medium text-ink/65 transition hover:bg-white hover:text-ink">SIM &amp; load</a>
+        <a href="#message-activity" className="rounded-md px-3 py-2 text-xs font-medium text-ink/65 transition hover:bg-white hover:text-ink">Message activity</a>
+        <a href="#application-usage" className="rounded-md px-3 py-2 text-xs font-medium text-ink/65 transition hover:bg-white hover:text-ink">Applications</a>
+        <span className={`ml-auto inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium ${!subscription.startDate ? "bg-[#eef1ed] text-ink/55" : load.expired || load.low ? "bg-failed/10 text-failed" : load.expiring ? "bg-warn/10 text-warn" : "bg-sent/10 text-sent"}`}>
+          <span className="h-1.5 w-1.5 rounded-full bg-current" />
+          {!subscription.startDate ? "Setup needed" : load.expired ? "Renewal overdue" : load.low ? "Low SMS balance" : load.expiring ? "Renewal approaching" : "SIM healthy"}
+        </span>
+      </nav>
+
       {error && <p role="alert" className="flex items-center gap-3 rounded-2xl border border-failed/15 bg-[#fff4f1] px-4 py-3.5 text-sm text-failed"><CircleX className="h-4 w-4 shrink-0" />{error}</p>}
       {summary?.writeFailed && <p role="status" className="rounded-2xl border border-warn/15 bg-[#fff8e9] px-4 py-3.5 text-sm text-warn">Some request history could not be saved, so the totals may be incomplete.</p>}
+      <section id="subscription-status" aria-label="SIM subscription status" className={`dashboard-panel dashboard-reveal scroll-mt-5 ${load.expired || load.low ? "border-failed/25" : load.expiring ? "border-warn/25" : ""}`}>
+        <div className="flex flex-col justify-between gap-5 sm:flex-row sm:items-start">
+          <div className="flex items-start gap-4"><span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#e8f3ee] text-sent"><CardSim className="h-5 w-5" /></span><div>
+            <p className="text-[11px] font-semibold uppercase tracking-[.14em] text-sent">SIM subscription</p>
+            <h2 className="mt-1 text-lg font-semibold">{!subscription.startDate ? "Add your SIM subscription details" : load.expired ? "Subscription expired" : load.expiring ? `Renew within ${Math.max(0, load.daysLeft ?? 0)} days` : "Subscription active"}</h2>
+            <p className="mt-1 text-sm text-ink/55">{subscription.startDate ? <>Reloaded {new Date(`${subscription.startDate}T00:00:00`).toLocaleDateString()} · expires {load.expiryDate?.toLocaleDateString()}</> : "Set the reload date and allowance in settings to start monitoring."}</p>
+          </div></div>
+          <Link href="/settings" className="inline-flex h-9 items-center gap-2 self-start rounded-lg border border-line px-3 text-sm font-medium text-ink/70 transition hover:border-sent/40 hover:bg-[#f8fbf9]"><Settings2 className="h-4 w-4" /> Update load</Link>
+        </div>
+        <div className="mt-6 grid gap-5 border-t border-line pt-5 sm:grid-cols-[1fr_auto_auto] sm:items-end">
+          <div><div className="mb-2 flex justify-between text-xs"><span className="font-medium text-ink/65">SMS balance</span><span className="tabular-nums text-ink/55">{!subscription.startDate ? "Not configured" : subscription.unlimited ? "Unlimited" : `${number(subscription.smsRemaining)} / ${number(subscription.smsTotal)}`}</span></div><div className="h-2 overflow-hidden rounded-full bg-[#edf1ed]" role="progressbar" aria-label="SMS remaining" aria-valuenow={!subscription.startDate ? 0 : subscription.unlimited ? 100 : subscription.smsRemaining} aria-valuemax={!subscription.startDate ? 1 : subscription.unlimited ? 100 : subscription.smsTotal}><div className={`h-full rounded-full ${load.low ? "bg-failed" : "bg-sent"}`} style={{ width: `${!subscription.startDate ? 0 : subscription.unlimited ? 100 : Math.min(100, Math.max(0, load.remainingPercent))}%` }} /></div>{load.low && <p className="mt-2 text-xs font-medium text-failed">SMS balance is below your {subscription.warnBelowPercent}% warning level.</p>}</div>
+          <div className="sm:border-l sm:border-line sm:pl-5"><p className="text-xs text-ink/50">Time remaining</p><p className={`mt-1 text-lg font-semibold tabular-nums ${load.expired ? "text-failed" : "text-ink"}`}>{load.daysLeft === null ? "—" : load.expired ? `${Math.abs(load.daysLeft)} days overdue` : `${load.daysLeft} days`}</p></div>
+          <div className="sm:border-l sm:border-line sm:pl-5"><p className="text-xs text-ink/50">Expiry alert</p><p className="mt-1 text-lg font-semibold tabular-nums text-ink">{subscription.warnDays} days before</p></div>
+        </div>
+      </section>
+      {subscriptionAlerts.length > 0 && <section aria-label="SIM reminder schedule" className="-mt-4 flex flex-wrap gap-2 text-xs">
+        {subscriptionAlerts.map((alert) => <span key={alert.id} className="inline-flex items-center gap-1.5 rounded-md border border-line bg-white/75 px-2.5 py-1.5 text-ink/60">
+          <span className={`h-1.5 w-1.5 rounded-full ${alert.status === "sent" ? "bg-sent" : alert.status === "failed" ? "bg-failed" : "bg-warn"}`} />
+          {alert.kind === "day_before" ? "Final reminder" : "Advance reminder"}: {alert.status} · {new Date(alert.scheduledAt).toLocaleDateString()}
+        </span>)}
+      </section>}
+      {subscriptionHistory.length > 0 && <details className="group rounded-xl border border-line bg-white/70 px-5 py-3.5 text-sm">
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-3 font-medium text-ink/70">Previous subscriptions <span className="rounded-full bg-[#eef1ed] px-2 py-0.5 text-xs tabular-nums text-ink/55">{subscriptionHistory.length}</span></summary>
+        <div className="mt-3 divide-y divide-line border-t border-line">{subscriptionHistory.map((item) => <div key={item.id} className="flex flex-wrap justify-between gap-2 py-3 text-xs"><span>Reloaded {new Date(`${item.startDate.slice(0, 10)}T00:00:00`).toLocaleDateString()} · {item.unlimited ? "Unlimited" : `${number(item.smsRemaining)} / ${number(item.smsTotal)} SMS`}</span><span className="text-ink/50">{item.alerts.filter((alert) => alert.status === "sent").length} reminders sent</span></div>)}</div>
+      </details>}
 
       <section aria-label="Message summary" className="grid gap-4 lg:grid-cols-3">
         {stats.map(({ label, value, note, icon: Icon, style }, index) => (
@@ -126,7 +193,7 @@ export default function DashboardPage() {
         ))}
       </section>
 
-      <section className="dashboard-panel dashboard-reveal" style={{ animationDelay: "180ms" }}>
+      <section id="message-activity" className="dashboard-panel dashboard-reveal scroll-mt-5" style={{ animationDelay: "180ms" }}>
         <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
           <div>
             <div className="flex items-center gap-2">
@@ -161,7 +228,7 @@ export default function DashboardPage() {
         {summary?.hours.every((item) => item.sent === 0 && item.failed === 0) && <p className="mt-4 rounded-xl bg-[#f5f7f4] px-4 py-3 text-center text-sm text-ink/55">No completed messages recorded in this period.</p>}
       </section>
 
-      <section className="dashboard-panel dashboard-reveal overflow-hidden p-0" style={{ animationDelay: "260ms" }}>
+      <section id="application-usage" className="dashboard-panel dashboard-reveal scroll-mt-5 overflow-hidden p-0" style={{ animationDelay: "260ms" }}>
         <div className="flex flex-col justify-between gap-3 px-5 py-5 sm:flex-row sm:items-center sm:px-6">
           <div>
             <div className="flex items-center gap-2"><span className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-[#edf1ed] text-ink/70"><Send className="h-4 w-4" /></span><h2 className="text-base font-semibold tracking-tight text-ink">Requests by application</h2></div>

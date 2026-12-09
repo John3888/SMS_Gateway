@@ -12,13 +12,7 @@ import { createWebhooks } from "./hooks/sms.webhooks.js";
 export function createGateway(options: GatewayOptions) {
   const config = validateConfig(options);
   const admin = loadAdminConfig();
-  const audit = admin
-    ? createAudit(
-        config.apps.map((app) => app.id),
-        admin,
-        () => queue.prune(),
-      )
-    : null;
+  let audit: ReturnType<typeof createAudit> | null = null;
   const hooks = createWebhooks(config.apps);
   const queue: SmsService = new SmsService(config.limits, options.clock, job => {
     audit?.record(job);
@@ -33,6 +27,14 @@ export function createGateway(options: GatewayOptions) {
   server.keepAliveTimeout = 5000;
   let closing = false;
   const realtime = createRealtime(server, queue, config, () => closing);
+  if (admin) audit = createAudit(
+    config.apps.map((app) => app.id), admin, () => queue.prune(),
+    (phone, message, key) => {
+      const result = queue.enqueue(config.apps[0]!, { phone, message, idempotency_key: key, ttl_seconds: 86400 });
+      if (result.created) realtime.notify();
+      return result.job;
+    },
+  );
   app.use((_req, res, next) => {
     res.set("Cache-Control", "no-store");
     next();
@@ -60,8 +62,10 @@ export function createGateway(options: GatewayOptions) {
         };
         const onListening = () => {
           server.off("error", onError);
-          if (config.apps.some(app => app.webhook))
-            expiryTimer = setInterval(() => queue.prune(), 1000).unref();
+          if (audit || config.apps.some(app => app.webhook)) expiryTimer = setInterval(() => {
+            queue.prune();
+            if (audit) void audit.processDueAlerts().catch((error) => console.error("Subscription reminder scheduler failed", error));
+          }, audit ? 30000 : 1000).unref();
           resolve(server.address() as AddressInfo);
         };
         server.once("error", onError);

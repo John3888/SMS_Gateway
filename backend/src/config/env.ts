@@ -32,8 +32,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig 
 
 export function loadAdminConfig(env: NodeJS.ProcessEnv = process.env) {
   const { DATABASE_URL, ADMIN_USERNAME, ADMIN_PASSWORD } = env;
-  if (!DATABASE_URL && !ADMIN_USERNAME && !ADMIN_PASSWORD) return null;
-  if (!DATABASE_URL || !ADMIN_USERNAME?.trim() || !ADMIN_PASSWORD || ADMIN_PASSWORD.length < 12)
-    throw new Error("Set DATABASE_URL, ADMIN_USERNAME and ADMIN_PASSWORD (12 or more characters)");
-  return { username: ADMIN_USERNAME.trim(), password: ADMIN_PASSWORD, secureCookie: env.ADMIN_COOKIE_SECURE !== "false" };
+  if (!DATABASE_URL) return null;
+  const bootstrapUsername = ADMIN_USERNAME?.trim() || null;
+  const bootstrapPassword = ADMIN_PASSWORD || null;
+  if ((bootstrapUsername && !bootstrapPassword) || (!bootstrapUsername && bootstrapPassword) || (bootstrapPassword && bootstrapPassword.length < 12))
+    throw new Error("For one-time admin migration, set both ADMIN_USERNAME and ADMIN_PASSWORD (12 or more characters), or remove both after creating a database user.");
+  return {
+    bootstrapUsername,
+    bootstrapPassword,
+    secureCookie: env.ADMIN_COOKIE_SECURE !== "false",
+  };
 }

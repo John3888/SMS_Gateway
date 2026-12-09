@@ -3,12 +3,16 @@ import { Router } from "express";
 import { authenticationRoutes } from "../authentication/authentication.routes.js";
 import type { loadAdminConfig } from "../../config/env.js";
 import type { SmsJob } from "../sms/sms.types.js";
+import { createSubscriptionAdmin } from "./subscriptions.services.js";
 
-export function createAudit(applications: string[], admin: NonNullable<ReturnType<typeof loadAdminConfig>>, pruneQueue: () => void) {
+export function createAudit(applications: string[], admin: NonNullable<ReturnType<typeof loadAdminConfig>>, pruneQueue: () => void, sendSms: (phone: string, message: string, key: string) => SmsJob) {
   let pending = Promise.resolve();
   let writeFailed = false;
   const router = Router();
-  router.use(authenticationRoutes(admin));
+  const authentication = authenticationRoutes(admin);
+  router.use(authentication.router);
+  const subscriptions = createSubscriptionAdmin(sendSms);
+  router.use(subscriptions.router);
   router.get("/applications", async (_req, res) => {
     const historical = await db.requestRecord.findMany({
       distinct: ["application"],
@@ -126,7 +130,9 @@ export function createAudit(applications: string[], admin: NonNullable<ReturnTyp
   return {
     router,
     record,
+    processDueAlerts: subscriptions.processDueAlerts,
     async initialize() {
+      await authentication.initialize();
       // A single gateway owns the volatile queue. Outstanding jobs from an earlier process cannot resume.
       const interrupted = await db.requestRecord.findMany({
         where: { status: { in: ["queued", "claimed", "sending"] } },
@@ -149,6 +155,7 @@ export function createAudit(applications: string[], admin: NonNullable<ReturnTyp
           },
         });
       }
+      await subscriptions.initialize();
     },
     async close() {
       await pending;

@@ -2,11 +2,10 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Activity, Settings2, Gauge, MessageSquareText } from "lucide-react";
+import { Settings2, Gauge, MessagesSquare } from "lucide-react";
 
 const nav = [
   { href: "/", label: "Dashboard", icon: Gauge },
-  { href: "/monitoring", label: "Monitoring", icon: Activity },
   { href: "/settings", label: "Settings", icon: Settings2 },
 ];
 
@@ -17,7 +16,7 @@ export default function Sidebar() {
   return (
     <aside className="flex w-full shrink-0 flex-col border-b border-white/10 bg-[#173b33] text-white md:sticky md:top-0 md:h-screen md:min-h-screen md:w-[248px] md:border-b-0 md:border-r md:border-[#dce5dd] md:bg-[#173b33]">
       <div className="flex items-center gap-3 px-5 py-5 md:px-6 md:py-7">
-        <span className="flex h-10 w-10 items-center justify-center rounded-[13px] border border-white/10 bg-white/[0.08] text-[#8dd8bc] shadow-inner"><MessageSquareText className="h-[19px] w-[19px]" strokeWidth={1.8} /></span>
+        <span className="flex h-10 w-10 items-center justify-center rounded-[13px] border border-white/10 bg-white/[0.08] text-[#8dd8bc] shadow-inner"><MessagesSquare className="h-[19px] w-[19px]" strokeWidth={1.8} /></span>
         <span><span className="block text-[14px] font-semibold tracking-[-0.02em]">SMS Gateway</span><span className="mt-0.5 block text-[10px] font-medium uppercase tracking-[0.16em] text-white/45">Operations</span></span>
       </div>
       <div className="hidden px-6 pb-2 pt-6 text-[10px] font-semibold uppercase tracking-[0.16em] text-white/35 md:block">Workspace</div>
