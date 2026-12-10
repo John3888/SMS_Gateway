@@ -1,4 +1,9 @@
-arduino/
+arduino/*
+!arduino/SMS_Gateway/
+arduino/SMS_Gateway/*
+!arduino/SMS_Gateway/*.ino
+!arduino/SMS_Gateway/*.h
+arduino/SMS_Gateway/gateway_config.h
 README.md
 
 !/README.md

@@ -8,7 +8,7 @@ export function createSmsRoutes(queue: SmsService, notify: () => void) {
   router.post(
     ["/sms-send", "/api/sms-send", "/api/v1/sms"],
     requireJson,
-    express.raw({ type: () => true, limit: 1024 }),
+    express.raw({ type: () => true, limit: 4096 }),
     controller.submit,
   );
   router.get("/api/sms", controller.list);

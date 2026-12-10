@@ -89,7 +89,7 @@ export default function Settings() {
             <button onClick={() => void save()} disabled={loading || saving} className="rounded-lg bg-[#173b33] px-4 py-2.5 text-sm font-medium text-white transition hover:bg-[#245548] disabled:cursor-wait disabled:opacity-60">{saving ? "Saving…" : "Save subscription"}</button>
             {saved && <span role="status" className="text-sm font-medium text-sent">Saved to database</span>}
             {loading && <span className="text-sm text-ink/50">Loading saved settings…</span>}
-          </div>
+        </div>
         </div>
       </section>
 

@@ -43,12 +43,13 @@ export function validateSms(data: SmsInput): ValidatedSms {
   const gsm7Segments = gsm7SegmentCount(message);
   if (
     !chars.length ||
-    (gsm7Segments === null ? chars.length > 134 : gsm7Segments > 2) ||
+    chars.length > 400 ||
+    (gsm7Segments === null ? false : gsm7Segments > 6) ||
     chars.some(
       (c) => !c.codePointAt(0) || c.codePointAt(0)! > 0xffff || /^[\uD800-\uDFFF]$/.test(c),
     )
   )
-    throw new AppError(422, "GSM-7 messages are limited to two segments; other BMP messages to 134 UCS-2 characters; NUL and emoji unsupported");
+    throw new AppError(422, "SMS messages are limited to 400 BMP characters and six concatenated segments; NUL and emoji are unsupported");
   const ttl = data.ttl_seconds ?? 3600;
   if (typeof ttl !== "number" || !Number.isInteger(ttl) || ttl < 60 || ttl > 86400)
     throw new AppError(422, "ttl_seconds must be 60-86400");

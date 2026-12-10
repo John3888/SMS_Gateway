@@ -14,7 +14,7 @@ export const errorHandler: ErrorRequestHandler = (error, req, res, _next) => {
   const code = error.type === "entity.too.large" ? 413 : error.status || 503;
   const message =
     error.type === "entity.too.large"
-      ? "JSON exceeds 1024 bytes"
+      ? "JSON exceeds 4096 bytes"
       : error.status
         ? error.message
         : "Gateway unavailable";
