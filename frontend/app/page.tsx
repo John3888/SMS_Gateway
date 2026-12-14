@@ -23,6 +23,7 @@ export default function DashboardPage() {
   const [subscription, setSubscription] = useState<Subscription>(defaultSubscription);
   const [subscriptionHistory, setSubscriptionHistory] = useState<SubscriptionBundle["history"]>([]);
   const [subscriptionAlerts, setSubscriptionAlerts] = useState<SubscriptionAlert[]>([]);
+  const [activityRange, setActivityRange] = useState<"24h" | "7d">("7d");
 
   useEffect(() => {
     const controller = new AbortController();
@@ -91,7 +92,8 @@ export default function DashboardPage() {
     (sum, app) => ({ requests: sum.requests + app.requests, sent: sum.sent + app.sent, failed: sum.failed + app.failed, pending: sum.pending + app.pending }),
     { requests: 0, sent: 0, failed: 0, pending: 0 },
   ), [summary]);
-  const maxHour = Math.max(1, ...(summary?.hours ?? []).map((hour) => hour.sent + hour.failed));
+  const activityData = activityRange === "24h" ? summary?.hours ?? [] : summary?.days ?? [];
+  const maxActivity = Math.max(1, ...activityData.map((item) => item.sent + item.failed));
 
   async function signOut() {
     try { await logout(); setAuthenticated(false); setSummary(null); setError(""); router.replace("/login"); }
@@ -201,31 +203,36 @@ export default function DashboardPage() {
               <h2 className="text-base font-semibold tracking-tight text-ink">Message activity</h2>
             </div>
           </div>
-          <div className="flex items-center gap-4 pl-10 sm:pl-0">
+          <div className="flex flex-wrap items-center gap-3 pl-10 sm:pl-0">
             <span className="flex items-center gap-2 text-xs font-medium text-ink/60"><i className="h-2.5 w-2.5 rounded-[3px] bg-sent" /> Submitted</span>
             <span className="flex items-center gap-2 text-xs font-medium text-ink/60"><i className="h-2.5 w-2.5 rounded-[3px] bg-failed" /> Unsuccessful</span>
-            <span className="hidden rounded-lg bg-[#f3f6f3] px-2.5 py-1.5 text-[11px] font-medium text-ink/50 sm:inline-flex">24 HOURS</span>
+            <div className="inline-flex rounded-lg border border-line bg-[#f7f8f5] p-0.5" aria-label="Activity graph time range">
+              <button type="button" aria-pressed={activityRange === "24h"} onClick={() => setActivityRange("24h")} className={`rounded-md px-2.5 py-1.5 text-[11px] font-medium transition ${activityRange === "24h" ? "bg-white text-ink shadow-sm" : "text-ink/50 hover:text-ink"}`}>24 hours</button>
+              <button type="button" aria-pressed={activityRange === "7d"} onClick={() => setActivityRange("7d")} className={`rounded-md px-2.5 py-1.5 text-[11px] font-medium transition ${activityRange === "7d" ? "bg-white text-ink shadow-sm" : "text-ink/50 hover:text-ink"}`}>7 days</button>
+            </div>
           </div>
         </div>
-        <div className="dashboard-chart mt-6" role="img" aria-label="Submitted and unsuccessful message results for each of the last 24 hours">
+        <div className="dashboard-chart mt-6" role="img" aria-label={`Submitted and unsuccessful message results for the last ${activityRange === "24h" ? "24 hours" : "seven days"}`}>
           <div className="dashboard-chart-grid" aria-hidden="true"><i /><i /><i /><i /></div>
           <div className="dashboard-chart-bars">
-            {(summary?.hours ?? []).map((item) => {
-                const at = new Date(item.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+            {activityData.map((item) => {
+                const at = activityRange === "24h"
+                  ? new Date(item.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", timeZone: "UTC" })
+                  : new Date(item.at).toLocaleDateString([], { weekday: "long", month: "short", day: "numeric", timeZone: "UTC" });
               return (
                 <div key={item.at} className="dashboard-chart-column" title={`${at}: ${number(item.sent)} submitted, ${number(item.failed)} unsuccessful`}>
                   <div className="dashboard-bar-track">
-                    {item.sent > 0 && <div className="dashboard-bar-sent" style={{ height: `${(item.sent / maxHour) * 100}%` }} />}
-                    {item.failed > 0 && <div className="dashboard-bar-failed" style={{ height: `${(item.failed / maxHour) * 100}%` }} />}
+                    {item.sent > 0 && <div className="dashboard-bar-sent" style={{ height: `${(item.sent / maxActivity) * 100}%` }} />}
+                    {item.failed > 0 && <div className="dashboard-bar-failed" style={{ height: `${(item.failed / maxActivity) * 100}%` }} />}
                   </div>
                 </div>
               );
             })}
-            {!summary && Array.from({ length: 24 }, (_, i) => <div key={i} className="dashboard-chart-column" aria-hidden="true"><div className="dashboard-bar-track"><div className="dashboard-bar-skeleton" style={{ height: `${18 + ((i * 37) % 68)}%` }} /></div></div>)}
+            {!summary && Array.from({ length: activityRange === "24h" ? 24 : 7 }, (_, i) => <div key={i} className="dashboard-chart-column" aria-hidden="true"><div className="dashboard-bar-track"><div className="dashboard-bar-skeleton" style={{ height: `${18 + ((i * 37) % 68)}%` }} /></div></div>)}
           </div>
         </div>
-        <div className="mt-3 flex justify-between pl-0.5 text-[11px] font-medium tabular-nums text-ink/45"><span>24h ago</span><span>18h</span><span>12h</span><span>6h</span><span>Now</span></div>
-        {summary?.hours.every((item) => item.sent === 0 && item.failed === 0) && <p className="mt-4 rounded-xl bg-[#f5f7f4] px-4 py-3 text-center text-sm text-ink/55">No completed messages recorded in this period.</p>}
+        {activityRange === "24h" ? <div className="mt-3 flex justify-between pl-0.5 text-[11px] font-medium tabular-nums text-ink/45"><span>24h ago</span><span>18h</span><span>12h</span><span>6h</span><span>Now</span></div> : <div className="mt-3 grid grid-cols-7 text-center text-[11px] font-medium tabular-nums text-ink/45">{summary?.days.map((item) => <span key={item.at}>{new Date(item.at).toLocaleDateString([], { weekday: "short", timeZone: "UTC" })}</span>)}</div>}
+        {summary && activityData.every((item) => item.sent === 0 && item.failed === 0) && <p className="mt-4 rounded-xl bg-[#f5f7f4] px-4 py-3 text-center text-sm text-ink/55">No completed messages recorded in this period.</p>}
       </section>
 
       <section id="application-usage" className="dashboard-panel dashboard-reveal scroll-mt-5 overflow-hidden p-0" style={{ animationDelay: "260ms" }}>

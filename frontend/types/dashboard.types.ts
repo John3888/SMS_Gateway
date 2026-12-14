@@ -6,6 +6,12 @@ export interface DashboardApplication {
   pending: number;
 }
 
+export interface DashboardDay {
+  at: string;
+  sent: number;
+  failed: number;
+}
+
 export interface DashboardHour {
   at: string;
   sent: number;
@@ -17,4 +23,5 @@ export interface DashboardSummary {
   writeFailed: boolean;
   applications: DashboardApplication[];
   hours: DashboardHour[];
+  days: DashboardDay[];
 }

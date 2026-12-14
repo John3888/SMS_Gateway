@@ -145,12 +145,12 @@ inline std::string makePdu(const std::string &phone, const std::string &body,
     const size_t bitOffset = concatenated ? 49 : 0; // 6-byte UDH plus one fill bit
     if (concatenated) {
         hexByte(pdu, 7 + septets); // TP-UDL is measured in septets for GSM-7
-        pdu += "050003"; hexByte(pdu, reference); hexByte(pdu, totalSegments); hexByte(pdu, sequence);
     } else hexByte(pdu, septets);
+    // For GSM-7, the UDH is written into `packed` below; do not append it twice.
     std::string packed((bitOffset + septets * 7 + 7) / 8, '\0');
     if (concatenated) {
         packed[0] = 0x05; packed[1] = 0x00; packed[2] = 0x03;
-        packed[3] = static_cast<char>(reference); packed[4] = 0x02;
+        packed[3] = static_cast<char>(reference); packed[4] = static_cast<char>(totalSegments);
         packed[5] = static_cast<char>(sequence);
     }
     for (size_t i = 0; i < septets; ++i) {

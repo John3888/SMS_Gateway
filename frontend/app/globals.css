@@ -58,7 +58,7 @@ body {
 .dashboard-chart-grid i { display: block; width: 100%; border-top: 1px dashed rgba(39, 82, 65, .10); }
 .dashboard-chart-bars { position: absolute; inset: 16px 10px 0; display: flex; align-items: stretch; gap: clamp(2px, .55vw, 8px); }
 .dashboard-chart-column { min-width: 0; flex: 1; height: 100%; display: flex; align-items: flex-end; justify-content: center; cursor: default; }
-.dashboard-bar-track { position: relative; z-index: 1; display: flex; width: min(100%, 22px); height: 100%; flex-direction: column-reverse; justify-content: flex-start; align-items: center; }
+.dashboard-bar-track { position: relative; z-index: 1; display: flex; width: min(100%, 48px); height: 100%; flex-direction: column-reverse; justify-content: flex-start; align-items: center; }
 .dashboard-bar-sent, .dashboard-bar-failed, .dashboard-bar-skeleton { width: 100%; min-height: 2px; transition: height .4s cubic-bezier(.2,.8,.2,1), filter .2s ease; }
 .dashboard-bar-sent { border-radius: 0 0 4px 4px; }
 .dashboard-bar-failed { border-radius: 4px 4px 0 0; }
@@ -73,7 +73,7 @@ body {
   .dashboard-panel { padding: 18px 15px 16px; border-radius: 17px; }
   .dashboard-chart { height: 170px; }
   .dashboard-chart-bars { inset-inline: 6px; gap: 2px; }
-  .dashboard-bar-track { width: min(100%, 12px); }
+  .dashboard-bar-track { width: min(100%, 28px); }
   .dashboard-stat { min-height: 140px; border-radius: 17px; padding: 18px; }
 }
 @media (prefers-reduced-motion: reduce) {

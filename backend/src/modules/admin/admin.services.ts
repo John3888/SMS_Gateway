@@ -29,20 +29,23 @@ export function createAudit(applications: string[], admin: NonNullable<ReturnTyp
   });
   router.get("/summary", async (_req, res) => {
     const now = new Date();
+    const day = 24 * 60 * 60 * 1000;
     const hour = 60 * 60 * 1000;
+    const today = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+    const firstDay = new Date(today.getTime() - 6 * day);
+    const since24Hours = new Date(now.getTime() - day);
     const firstHour = Math.floor(now.getTime() / hour) - 23;
-    const since = new Date(firstHour * hour);
 
     await pending;
-    const [groups, hourlyEvents, historicalApps] = await Promise.all([
+    const [groups, dailyEvents, historicalApps] = await Promise.all([
       db.requestRecord.groupBy({
         by: ["application", "status"],
-        where: { created: { gte: since } },
+        where: { created: { gte: since24Hours } },
         _count: { _all: true },
       }),
       db.requestEvent.findMany({
         where: {
-          at: { gte: since },
+          at: { gte: firstDay },
           status: { in: ["submitted", "failed", "expired", "cancelled", "unknown"] },
         },
         select: { at: true, status: true },
@@ -61,19 +64,28 @@ export function createAudit(applications: string[], admin: NonNullable<ReturnTyp
       else stats.pending += count;
     }
 
+    const days = Array.from({ length: 7 }, (_, index) => ({
+      at: new Date(firstDay.getTime() + index * day).toISOString(), sent: 0, failed: 0,
+    }));
     const hours = Array.from({ length: 24 }, (_, index) => ({
       at: new Date((firstHour + index) * hour).toISOString(), sent: 0, failed: 0,
     }));
-    for (const event of hourlyEvents) {
-      const index = Math.floor(event.at.getTime() / hour) - firstHour;
-      if (index < 0 || index >= hours.length) continue;
-      const bucket = hours[index];
-      if (!bucket) continue;
-      if (event.status === "submitted") bucket.sent++;
-      else bucket.failed++;
+    for (const event of dailyEvents) {
+      const dayIndex = Math.floor((event.at.getTime() - firstDay.getTime()) / day);
+      const hourIndex = Math.floor(event.at.getTime() / hour) - firstHour;
+      const dayBucket = days[dayIndex];
+      const hourBucket = hours[hourIndex];
+      if (dayBucket) {
+        if (event.status === "submitted") dayBucket.sent++;
+        else dayBucket.failed++;
+      }
+      if (hourBucket) {
+        if (event.status === "submitted") hourBucket.sent++;
+        else hourBucket.failed++;
+      }
     }
 
-    res.json({ generatedAt: now.toISOString(), writeFailed, applications: [...appStats.values()], hours });
+    res.json({ generatedAt: now.toISOString(), writeFailed, applications: [...appStats.values()], hours, days });
   });
   router.get("/requests", async (req, res) => {
     pruneQueue();

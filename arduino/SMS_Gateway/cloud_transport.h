@@ -186,19 +186,37 @@ bool processCloudWork() {
         std::string parts[sms::MAX_SMS_SEGMENTS], why;
         size_t partCount = 0;
         bool gsm7 = false;
-        if (!validId(job.id) || !sms::validPhone(std::string(job.phone.c_str(), job.phone.length())) ||
-            !sms::encodeText(std::string(job.message.c_str(), job.message.length()), parts, partCount, gsm7, why)) { gatewayLog("QUEUE", "Backend job validation failed; not sending"); return false; }
-        request["id"] = job.id;
-        JsonDocument startResponse;
-        if (cloudRpc("start", request, startResponse) != 200) return true;
-        record["id"] = job.id; record["phase"] = "armed";
-        if (!saveCloudRecord(record)) return true;
-        gatewayLog("QUEUE", "Job %s start acknowledged and recovery record armed", job.id.c_str());
-        Job result = submitSms(job);
-        record["phase"] = "done"; record["status"] = stateName(result.state);
-        record["error"] = result.error; record["modem_reference"] = result.reference;
-        if (!saveCloudRecord(record)) return true;
-        phase = "done";
+        auto reportValidationFailure = [&](const char *reason) {
+            request["id"] = job.id;
+            JsonDocument startResponse;
+            if (cloudRpc("start", request, startResponse) != 200) return false;
+            record["id"] = job.id; record["phase"] = "done"; record["status"] = "failed";
+            record["error"] = reason; record["modem_reference"] = -1;
+            return saveCloudRecord(record);
+        };
+        if (!validId(job.id)) { gatewayLog("QUEUE", "Claimed job has an invalid ID; cannot report its result"); return false; }
+        if (!sms::validPhone(std::string(job.phone.c_str(), job.phone.length()))) {
+            gatewayLog("QUEUE", "Backend job rejected by device validation: invalid phone number");
+            if (!reportValidationFailure("Device rejected job: invalid phone number")) return true;
+            phase = "done";
+        } else if (!sms::encodeText(std::string(job.message.c_str(), job.message.length()), parts, partCount, gsm7, why)) {
+            gatewayLog("QUEUE", "Backend job rejected by device validation: %s", why.c_str());
+            if (!reportValidationFailure(why.c_str())) return true;
+            phase = "done";
+        }
+        if (phase != "done") {
+            request["id"] = job.id;
+            JsonDocument startResponse;
+            if (cloudRpc("start", request, startResponse) != 200) return true;
+            record["id"] = job.id; record["phase"] = "armed";
+            if (!saveCloudRecord(record)) return true;
+            gatewayLog("QUEUE", "Job %s start acknowledged and recovery record armed", job.id.c_str());
+            Job result = submitSms(job);
+            record["phase"] = "done"; record["status"] = stateName(result.state);
+            record["error"] = result.error; record["modem_reference"] = result.reference;
+            if (!saveCloudRecord(record)) return true;
+            phase = "done";
+        }
     }
     if (phase == "armed" || phase == "done") {
         JsonDocument result, response; result["token"] = record["token"]; result["id"] = record["id"];
