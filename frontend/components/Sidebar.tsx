@@ -2,10 +2,11 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Settings2, Gauge, MessagesSquare } from "lucide-react";
+import { Settings2, Gauge, MessagesSquare, CardSim } from "lucide-react";
 
 const nav = [
   { href: "/", label: "Dashboard", icon: Gauge },
+  { href: "/subscriptions", label: "SIM subscription", icon: CardSim },
   { href: "/settings", label: "Settings", icon: Settings2 },
 ];
 

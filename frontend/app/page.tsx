@@ -7,6 +7,7 @@ import { adminGet, adminRequest, SessionExpired } from "@/services/admin.service
 import { logout } from "@/services/auth.service";
 import type { DashboardSummary } from "@/types/dashboard.types";
 import { defaultSubscription, subscriptionStatus, type Subscription, type SubscriptionAlert, type SubscriptionBundle } from "@/lib/subscription";
+import { readDashboardPreferences } from "@/lib/dashboard-preferences";
 import Link from "next/link";
 
 const number = (value: number) => value.toLocaleString("en-US");
@@ -24,6 +25,22 @@ export default function DashboardPage() {
   const [subscriptionHistory, setSubscriptionHistory] = useState<SubscriptionBundle["history"]>([]);
   const [subscriptionAlerts, setSubscriptionAlerts] = useState<SubscriptionAlert[]>([]);
   const [activityRange, setActivityRange] = useState<"24h" | "7d">("7d");
+  const [refreshSeconds, setRefreshSeconds] = useState<15 | 30 | 60>(15);
+
+  useEffect(() => {
+    const syncPreferences = () => {
+      const preferences = readDashboardPreferences();
+      setActivityRange(preferences.defaultRange);
+      setRefreshSeconds(preferences.refreshSeconds);
+    };
+    syncPreferences();
+    window.addEventListener("storage", syncPreferences);
+    window.addEventListener("dashboard-preferences-updated", syncPreferences);
+    return () => {
+      window.removeEventListener("storage", syncPreferences);
+      window.removeEventListener("dashboard-preferences-updated", syncPreferences);
+    };
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -60,9 +77,9 @@ export default function DashboardPage() {
     if (!authenticated) return;
     const controller = new AbortController();
     void refresh(controller.signal);
-    const timer = setInterval(() => void refresh(controller.signal), 15000);
+    const timer = setInterval(() => void refresh(controller.signal), refreshSeconds * 1000);
     return () => { controller.abort(); clearInterval(timer); };
-  }, [authenticated, refresh]);
+  }, [authenticated, refresh, refreshSeconds]);
 
   useEffect(() => {
     if (!authenticated) return;
@@ -74,6 +91,7 @@ export default function DashboardPage() {
         setSubscriptionAlerts(current?.alerts ?? []);
         setSubscription(current ? {
           startDate: current.startDate.slice(0, 10), durationDays: current.durationDays,
+          reloadDays: current.reloadDays,
           smsTotal: current.smsTotal, smsRemaining: current.smsRemaining, warnDays: current.warnDays,
           warnBelowPercent: current.warnBelowPercent, unlimited: current.unlimited, alertPhone: current.alertPhone,
         } : defaultSubscription);
@@ -157,9 +175,9 @@ export default function DashboardPage() {
           <div className="flex items-start gap-4"><span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#e8f3ee] text-sent"><CardSim className="h-5 w-5" /></span><div>
             <p className="text-[11px] font-semibold uppercase tracking-[.14em] text-sent">SIM subscription</p>
             <h2 className="mt-1 text-lg font-semibold">{!subscription.startDate ? "Add your SIM subscription details" : load.expired ? "Subscription expired" : load.expiring ? `Renew within ${Math.max(0, load.daysLeft ?? 0)} days` : "Subscription active"}</h2>
-            <p className="mt-1 text-sm text-ink/55">{subscription.startDate ? <>Reloaded {new Date(`${subscription.startDate}T00:00:00`).toLocaleDateString()} · expires {load.expiryDate?.toLocaleDateString()}</> : "Set the reload date and allowance in settings to start monitoring."}</p>
+            <p className="mt-1 text-sm text-ink/55">{subscription.startDate ? <>Reloaded {new Date(`${subscription.startDate}T00:00:00`).toLocaleDateString()} · expires {load.expiryDate?.toLocaleDateString()}</> : "Set the reload date and allowance in SIM subscription to start monitoring."}</p>
           </div></div>
-          <Link href="/settings" className="inline-flex h-9 items-center gap-2 self-start rounded-lg border border-line px-3 text-sm font-medium text-ink/70 transition hover:border-sent/40 hover:bg-[#f8fbf9]"><Settings2 className="h-4 w-4" /> Update load</Link>
+          <Link href="/subscriptions" className="inline-flex h-9 items-center gap-2 self-start rounded-lg border border-line px-3 text-sm font-medium text-ink/70 transition hover:border-sent/40 hover:bg-[#f8fbf9]"><Settings2 className="h-4 w-4" /> Manage SIM</Link>
         </div>
         <div className="mt-6 grid gap-5 border-t border-line pt-5 sm:grid-cols-[1fr_auto_auto] sm:items-end">
           <div><div className="mb-2 flex justify-between text-xs"><span className="font-medium text-ink/65">SMS balance</span><span className="tabular-nums text-ink/55">{!subscription.startDate ? "Not configured" : subscription.unlimited ? "Unlimited" : `${number(subscription.smsRemaining)} / ${number(subscription.smsTotal)}`}</span></div><div className="h-2 overflow-hidden rounded-full bg-[#edf1ed]" role="progressbar" aria-label="SMS remaining" aria-valuenow={!subscription.startDate ? 0 : subscription.unlimited ? 100 : subscription.smsRemaining} aria-valuemax={!subscription.startDate ? 1 : subscription.unlimited ? 100 : subscription.smsTotal}><div className={`h-full rounded-full ${load.low ? "bg-failed" : "bg-sent"}`} style={{ width: `${!subscription.startDate ? 0 : subscription.unlimited ? 100 : Math.min(100, Math.max(0, load.remainingPercent))}%` }} /></div>{load.low && <p className="mt-2 text-xs font-medium text-failed">SMS balance is below your {subscription.warnBelowPercent}% warning level.</p>}</div>

@@ -1,6 +1,7 @@
 export type Subscription = {
   startDate: string;
   durationDays: number;
+  reloadDays: number;
   smsTotal: number;
   smsRemaining: number;
   warnDays: number;
@@ -27,10 +28,14 @@ export type SubscriptionRecord = Subscription & {
   alerts: SubscriptionAlert[];
 };
 
-export type SubscriptionBundle = { current: SubscriptionRecord | null; history: SubscriptionRecord[] };
+export type SubscriptionBundle = {
+  current: SubscriptionRecord | null;
+  history: SubscriptionRecord[];
+  lastReload: { id: number; daysAdded: number; createdAt: string; canUndo: boolean } | null;
+};
 
 export const defaultSubscription: Subscription = {
-  startDate: "", durationDays: 30, smsTotal: 1000, smsRemaining: 1000,
+  startDate: "", durationDays: 30, reloadDays: 30, smsTotal: 1000, smsRemaining: 1000,
   warnDays: 7, warnBelowPercent: 20, unlimited: false, alertPhone: "",
 };
 

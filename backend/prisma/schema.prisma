@@ -31,6 +31,7 @@ model Subscription {
   id String @id @default(uuid()) @db.Char(36)
   startDate DateTime @db.Date
   durationDays Int
+  reloadDays Int @default(30)
   smsTotal Int
   smsRemaining Int
   warnDays Int
@@ -41,8 +42,26 @@ model Subscription {
   createdAt DateTime @default(now()) @db.DateTime(3)
   updatedAt DateTime @updatedAt @db.DateTime(3)
   alerts SubscriptionAlert[]
+  reloadsBefore SubscriptionReload[] @relation("ReloadBefore")
+  reloadsAfter SubscriptionReload[] @relation("ReloadAfter")
   @@index([status, startDate])
   @@index([createdAt])
+}
+
+model SubscriptionReload {
+  id Int @id @default(autoincrement())
+  beforeSubscriptionId String @db.Char(36)
+  beforeSubscription Subscription @relation("ReloadBefore", fields: [beforeSubscriptionId], references: [id], onDelete: Restrict)
+  afterSubscriptionId String @db.Char(36)
+  afterSubscription Subscription @relation("ReloadAfter", fields: [afterSubscriptionId], references: [id], onDelete: Restrict)
+  daysAdded Int
+  previousExpiry DateTime @db.Date
+  newExpiry DateTime @db.Date
+  createdAt DateTime @default(now()) @db.DateTime(3)
+  undoneAt DateTime? @db.DateTime(3)
+  @@index([createdAt])
+  @@index([beforeSubscriptionId])
+  @@index([afterSubscriptionId])
 }
 
 model SubscriptionAlert {

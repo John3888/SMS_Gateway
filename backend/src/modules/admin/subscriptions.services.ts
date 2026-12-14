@@ -5,7 +5,7 @@ import { AppError } from "../../middlewares/error.middleware.js";
 import type { SmsJob } from "../sms/sms.types.js";
 
 type SaveSubscription = {
-  startDate: string; durationDays: number; smsTotal: number; smsRemaining: number;
+  startDate: string; durationDays: number; reloadDays: number; smsTotal: number; smsRemaining: number;
   warnDays: number; warnBelowPercent: number; unlimited: boolean; alertPhone: string;
 };
 const kinds = ["warn_before", "day_before"] as const;
@@ -25,10 +25,22 @@ function readInput(body: unknown): SaveSubscription {
   const smsRemaining = int("smsRemaining", 0, 1000000000);
   if (!value.unlimited && (smsTotal < 1 || smsRemaining > smsTotal)) throw new AppError(422, "SMS remaining must not exceed the included SMS allowance.");
   return {
-    startDate: value.startDate, durationDays: int("durationDays", 1, 3650), smsTotal,
+    startDate: value.startDate, durationDays: int("durationDays", 1, 3650),
+    reloadDays: value.reloadDays === undefined ? int("durationDays", 1, 3650) : int("reloadDays", 1, 3650), smsTotal,
     smsRemaining, warnDays: int("warnDays", 0, 3650), warnBelowPercent: int("warnBelowPercent", 0, 100),
     unlimited: value.unlimited, alertPhone: value.alertPhone,
   };
+}
+
+async function scheduleAlerts(subscriptionId: string, startDate: Date, durationDays: number, warnDays: number) {
+  const planned = plannedAlerts(startDate, durationDays, warnDays);
+  for (const item of planned) {
+    const where = { subscriptionId_kind: { subscriptionId, kind: item.kind } };
+    const existing = await db.subscriptionAlert.findUnique({ where });
+    if (!existing) await db.subscriptionAlert.create({ data: { subscriptionId, ...item } });
+    else if (["pending", "failed"].includes(existing.status)) await db.subscriptionAlert.update({ where: { id: existing.id }, data: { status: "pending", scheduledAt: item.scheduledAt, jobId: null, error: null } });
+  }
+  await db.subscriptionAlert.deleteMany({ where: { subscriptionId, kind: { notIn: planned.map((item) => item.kind) }, status: { in: ["pending", "failed"] } } });
 }
 
 function plannedAlerts(startDate: Date, durationDays: number, warnDays: number) {
@@ -52,18 +64,20 @@ export function createSubscriptionAdmin(sendSms: (phone: string, message: string
   router.use(express.json({ limit: "8kb" }));
 
   router.get("/subscriptions", async (_req, res) => {
-    const [current, history] = await Promise.all([
+    const [current, history, latestReload] = await Promise.all([
       db.subscription.findFirst({ where: { status: "active" }, orderBy: { createdAt: "desc" }, include: { alerts: { orderBy: { scheduledAt: "asc" } } } }),
       db.subscription.findMany({ where: { status: "superseded" }, orderBy: { startDate: "desc" }, include: { alerts: { orderBy: { scheduledAt: "asc" } } } }),
+      db.subscriptionReload.findFirst({ where: { undoneAt: null }, orderBy: { createdAt: "desc" }, include: { afterSubscription: { select: { status: true, updatedAt: true } } } }),
     ]);
-    res.json({ current, history });
+    const canUndoReload = Boolean(current && latestReload && current.id === latestReload.afterSubscriptionId && latestReload.afterSubscription.status === "active" && latestReload.afterSubscription.updatedAt.getTime() <= latestReload.createdAt.getTime());
+    res.json({ current, history, lastReload: latestReload ? { id: latestReload.id, daysAdded: latestReload.daysAdded, createdAt: latestReload.createdAt, canUndo: canUndoReload } : null });
   });
 
   router.put("/subscriptions", async (req, res) => {
     const input = readInput(req.body);
     const startDate = new Date(`${input.startDate}T00:00:00.000Z`);
     const data = {
-      startDate, durationDays: input.durationDays, smsTotal: input.smsTotal, smsRemaining: input.smsRemaining,
+      startDate, durationDays: input.durationDays, reloadDays: input.reloadDays, smsTotal: input.smsTotal, smsRemaining: input.smsRemaining,
       warnDays: input.warnDays, warnBelowPercent: input.warnBelowPercent, unlimited: input.unlimited, alertPhone: input.alertPhone,
     };
     const active = await db.subscription.findFirst({ where: { status: "active" }, orderBy: { createdAt: "desc" } });
@@ -76,15 +90,53 @@ export function createSubscriptionAdmin(sendSms: (phone: string, message: string
       return tx.subscription.create({ data });
     });
 
-    const planned = plannedAlerts(startDate, input.durationDays, input.warnDays);
-    for (const item of planned) {
-      const where = { subscriptionId_kind: { subscriptionId: subscription.id, kind: item.kind } };
-      const existing = await db.subscriptionAlert.findUnique({ where });
-      if (!existing) await db.subscriptionAlert.create({ data: { subscriptionId: subscription.id, ...item } });
-      else if (["pending", "failed"].includes(existing.status)) await db.subscriptionAlert.update({ where: { id: existing.id }, data: { status: "pending", scheduledAt: item.scheduledAt, jobId: null, error: null } });
-    }
-    await db.subscriptionAlert.deleteMany({ where: { subscriptionId: subscription.id, kind: { notIn: planned.map((item) => item.kind) }, status: { in: ["pending", "failed"] } } });
+    await scheduleAlerts(subscription.id, startDate, input.durationDays, input.warnDays);
     res.json(await db.subscription.findUnique({ where: { id: subscription.id }, include: { alerts: { orderBy: { scheduledAt: "asc" } } } }));
+  });
+
+  router.post("/subscriptions/reload", async (req, res) => {
+    const input = readInput(req.body);
+    const active = await db.subscription.findFirst({ where: { status: "active" }, orderBy: { createdAt: "desc" } });
+    if (!active) throw new AppError(409, "Save a subscription before recording a SIM reload.");
+    const now = new Date();
+    const today = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+    const previousExpiry = new Date(active.startDate);
+    previousExpiry.setUTCDate(previousExpiry.getUTCDate() + active.durationDays);
+    const anchor = previousExpiry > today ? previousExpiry : today;
+    const remainingDays = Math.ceil((anchor.getTime() - today.getTime()) / 86400000);
+    const durationDays = remainingDays + input.reloadDays;
+    const newExpiry = new Date(today);
+    newExpiry.setUTCDate(newExpiry.getUTCDate() + durationDays);
+    const reloadedAt = now;
+
+    const next = await db.$transaction(async (tx) => {
+      await tx.subscription.update({ where: { id: active.id }, data: { status: "superseded" } });
+      await tx.subscriptionAlert.updateMany({ where: { subscriptionId: active.id, status: { in: ["pending", "failed"] } }, data: { status: "skipped", error: "Subscription was replaced by a confirmed SIM reload." } });
+      const created = await tx.subscription.create({ data: {
+        startDate: today, durationDays, reloadDays: input.reloadDays, smsTotal: input.smsTotal, smsRemaining: input.smsRemaining,
+        warnDays: input.warnDays, warnBelowPercent: input.warnBelowPercent, unlimited: input.unlimited, alertPhone: input.alertPhone,
+        createdAt: reloadedAt, updatedAt: reloadedAt,
+      } });
+      await tx.subscriptionReload.create({ data: { beforeSubscriptionId: active.id, afterSubscriptionId: created.id, daysAdded: input.reloadDays, previousExpiry, newExpiry, createdAt: reloadedAt } });
+      return created;
+    });
+    await scheduleAlerts(next.id, next.startDate, next.durationDays, next.warnDays);
+    res.status(201).json(await db.subscription.findUnique({ where: { id: next.id }, include: { alerts: { orderBy: { scheduledAt: "asc" } } } }));
+  });
+
+  router.post("/subscriptions/reload/undo", async (_req, res) => {
+    const action = await db.subscriptionReload.findFirst({ where: { undoneAt: null }, orderBy: { createdAt: "desc" }, include: { beforeSubscription: true, afterSubscription: true } });
+    if (!action || action.afterSubscription.status !== "active" || action.afterSubscription.updatedAt.getTime() > action.createdAt.getTime()) throw new AppError(409, "The latest reload can no longer be undone because the subscription has changed.");
+    const now = new Date();
+    await db.$transaction(async (tx) => {
+      await tx.subscription.update({ where: { id: action.afterSubscriptionId }, data: { status: "superseded" } });
+      await tx.subscriptionAlert.updateMany({ where: { subscriptionId: action.afterSubscriptionId, status: { in: ["pending", "failed"] } }, data: { status: "skipped", error: "Reload action was undone." } });
+      await tx.subscription.update({ where: { id: action.beforeSubscriptionId }, data: { status: "active" } });
+      await tx.subscriptionReload.update({ where: { id: action.id }, data: { undoneAt: now } });
+    });
+    await db.subscriptionAlert.updateMany({ where: { subscriptionId: action.beforeSubscriptionId, status: "skipped", error: "Subscription was replaced by a confirmed SIM reload." }, data: { status: "pending", error: null } });
+    await scheduleAlerts(action.beforeSubscription.id, action.beforeSubscription.startDate, action.beforeSubscription.durationDays, action.beforeSubscription.warnDays);
+    res.json({ undone: true });
   });
 
   async function processDueAlerts() {
