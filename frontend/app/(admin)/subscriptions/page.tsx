@@ -4,7 +4,7 @@ import { FormEvent, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { ArrowLeftRight, CalendarClock, CircleAlert, Clock3, RotateCcw, Save, Smartphone, Undo2 } from "lucide-react";
 import { adminGet, adminRequest } from "@/services/admin.services";
-import { defaultSubscription, subscriptionStatus, type Subscription, type SubscriptionBundle } from "@/lib/subscription";
+import { defaultSubscription, subscriptionStatus, type Subscription, type SubscriptionBundle, type SubscriptionReloadRecord } from "@/lib/subscription";
 
 const inputClass = "mt-1.5 block w-full rounded-lg border border-line bg-white px-3 py-2.5 text-sm text-ink outline-none transition placeholder:text-ink/35 focus:border-sent focus:ring-2 focus:ring-sent/15 disabled:opacity-60";
 const labelClass = "block text-sm font-medium text-ink/75";
@@ -21,7 +21,7 @@ const dateLabel = (value: string) => new Date(`${dateOnly(value)}T00:00:00`).toL
 const num = (value: number) => new Intl.NumberFormat().format(value);
 
 export default function SimSubscriptionPage() {
-  const [bundle, setBundle] = useState<SubscriptionBundle>({ current: null, history: [], lastReload: null });
+  const [bundle, setBundle] = useState<SubscriptionBundle>({ current: null, history: [], reloads: [] });
   const [form, setForm] = useState<Subscription>(defaultSubscription);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -79,13 +79,13 @@ export default function SimSubscriptionPage() {
     finally { setBusy(false); }
   }
 
-  async function undoReload() {
-    if (!window.confirm("Undo the latest SIM reload? The subscription tracker and its reminder schedule will return to the previous subscription.")) return;
+  async function undoReload(reload: SubscriptionReloadRecord) {
+    if (!window.confirm(`Undo the SIM reload recorded ${dateLabel(reload.createdAt)} that added ${reload.daysAdded} days? The active expiry and reminder schedule will be adjusted.`)) return;
     setBusy(true); setError(""); setNotice("");
     try {
-      await adminRequest("subscriptions/reload/undo", { method: "POST" });
+      await adminRequest(`subscriptions/reloads/${reload.id}/undo`, { method: "POST" });
       await refresh();
-      setNotice("The latest SIM reload was undone.");
+      setNotice(`The reload recorded ${dateLabel(reload.createdAt)} was undone.`);
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not undo the SIM reload."); }
     finally { setBusy(false); }
   }
@@ -124,10 +124,9 @@ export default function SimSubscriptionPage() {
         </form>
       </section>
 
-      {bundle.lastReload?.canUndo && <section className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-warn/25 bg-warn/5 px-5 py-4"><div className="flex items-start gap-3"><Undo2 className="mt-0.5 h-4 w-4 text-warn" /><div><p className="text-sm font-semibold text-ink">Latest reload can be undone</p><p className="mt-1 text-xs text-ink/55">Recorded {dateLabel(bundle.lastReload.createdAt)} · {bundle.lastReload.daysAdded} days added. Undo is available until subscription details are edited.</p></div></div><button type="button" disabled={busy} onClick={undoReload} className="rounded-lg border border-warn/30 bg-white px-3 py-2 text-sm font-medium text-ink/70 hover:bg-warn/5 disabled:opacity-50">Undo reload</button></section>}
-
       <section className={panelClass}>
         <div className="flex items-center justify-between gap-4 border-b border-line px-6 py-5"><div><p className="text-[11px] font-semibold uppercase tracking-[.14em] text-ink/45">Subscription records</p><h2 className="mt-1 text-lg font-semibold">History</h2></div><span className="rounded-full bg-[#f2f4f1] px-2.5 py-1 text-xs tabular-nums text-ink/55">{bundle.history.length} previous</span></div>
+        {bundle.reloads.length > 0 && <div className="border-b border-line px-6 py-5"><h3 className="text-sm font-semibold text-ink/75">Reload history</h3><p className="mt-1 text-xs text-ink/50">Choose a specific reload to reverse. Removing an older reload adjusts the current expiry while keeping later reloads in place.</p><div className="mt-3 divide-y divide-line">{bundle.reloads.map((reload) => <div key={reload.id} className="flex flex-wrap items-center justify-between gap-3 py-3"><div><p className="text-sm font-medium text-ink/75">{dateLabel(reload.createdAt)} <span className="font-normal text-ink/50">· {reload.daysAdded} days added</span></p><p className="mt-1 text-xs text-ink/50">Expiry {dateLabel(reload.previousExpiry)} → {dateLabel(reload.newExpiry)}{reload.undoneAt ? ` · undone ${dateLabel(reload.undoneAt)}` : ""}</p></div>{reload.undoneAt ? <span className="rounded-full bg-[#f2f4f1] px-2.5 py-1 text-xs text-ink/50">Undone</span> : reload.canUndo ? <button type="button" disabled={busy} onClick={() => void undoReload(reload)} className="inline-flex items-center gap-1.5 rounded-lg border border-warn/30 bg-white px-3 py-2 text-xs font-medium text-ink/70 transition hover:bg-warn/5 disabled:opacity-50"><Undo2 className="h-3.5 w-3.5" />Undo this reload</button> : <span className="text-xs text-ink/45">Unavailable</span>}</div>)}</div></div>}
         {bundle.history.length ? <div className="divide-y divide-line">{bundle.history.map((entry) => {
           const previousExpiry = expiryFor(entry);
           const activeAlerts = entry.alerts.filter((alert) => alert.status === "sent").length;

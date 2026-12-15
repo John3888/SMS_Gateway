@@ -28,10 +28,22 @@ export type SubscriptionRecord = Subscription & {
   alerts: SubscriptionAlert[];
 };
 
+export type SubscriptionReloadRecord = {
+  id: number;
+  beforeSubscriptionId: string;
+  afterSubscriptionId: string;
+  daysAdded: number;
+  previousExpiry: string;
+  newExpiry: string;
+  createdAt: string;
+  undoneAt: string | null;
+  canUndo: boolean;
+};
+
 export type SubscriptionBundle = {
   current: SubscriptionRecord | null;
   history: SubscriptionRecord[];
-  lastReload: { id: number; daysAdded: number; createdAt: string; canUndo: boolean } | null;
+  reloads: SubscriptionReloadRecord[];
 };
 
 export const defaultSubscription: Subscription = {

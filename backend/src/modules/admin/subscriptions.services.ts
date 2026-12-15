@@ -64,13 +64,29 @@ export function createSubscriptionAdmin(sendSms: (phone: string, message: string
   router.use(express.json({ limit: "8kb" }));
 
   router.get("/subscriptions", async (_req, res) => {
-    const [current, history, latestReload] = await Promise.all([
+    const [current, history, reloadHistory] = await Promise.all([
       db.subscription.findFirst({ where: { status: "active" }, orderBy: { createdAt: "desc" }, include: { alerts: { orderBy: { scheduledAt: "asc" } } } }),
       db.subscription.findMany({ where: { status: "superseded" }, orderBy: { startDate: "desc" }, include: { alerts: { orderBy: { scheduledAt: "asc" } } } }),
-      db.subscriptionReload.findFirst({ where: { undoneAt: null }, orderBy: { createdAt: "desc" }, include: { afterSubscription: { select: { status: true, updatedAt: true } } } }),
+      db.subscriptionReload.findMany({ orderBy: { createdAt: "desc" } }),
     ]);
-    const canUndoReload = Boolean(current && latestReload && current.id === latestReload.afterSubscriptionId && latestReload.afterSubscription.status === "active" && latestReload.afterSubscription.updatedAt.getTime() <= latestReload.createdAt.getTime());
-    res.json({ current, history, lastReload: latestReload ? { id: latestReload.id, daysAdded: latestReload.daysAdded, createdAt: latestReload.createdAt, canUndo: canUndoReload } : null });
+    const activeChain = new Set<number>();
+    let cursorId = current?.id;
+    while (cursorId) {
+      const action = reloadHistory.find((item) => item.undoneAt === null && item.afterSubscriptionId === cursorId);
+      if (!action) break;
+      activeChain.add(action.id);
+      cursorId = action.beforeSubscriptionId;
+    }
+    const newestActiveReload = reloadHistory.find((item) => activeChain.has(item.id));
+    const currentIsUnchanged = Boolean(current && newestActiveReload && current.updatedAt.getTime() <= newestActiveReload.createdAt.getTime());
+    const reloads = reloadHistory.map((item) => ({
+      id: item.id, beforeSubscriptionId: item.beforeSubscriptionId, afterSubscriptionId: item.afterSubscriptionId,
+      daysAdded: item.daysAdded, previousExpiry: item.previousExpiry, newExpiry: item.newExpiry,
+      createdAt: item.createdAt, undoneAt: item.undoneAt,
+      canUndo: Boolean(current && currentIsUnchanged && activeChain.has(item.id) &&
+        (current.id === item.afterSubscriptionId || current.durationDays - item.daysAdded >= 1)),
+    }));
+    res.json({ current, history, reloads });
   });
 
   router.put("/subscriptions", async (req, res) => {
@@ -124,19 +140,52 @@ export function createSubscriptionAdmin(sendSms: (phone: string, message: string
     res.status(201).json(await db.subscription.findUnique({ where: { id: next.id }, include: { alerts: { orderBy: { scheduledAt: "asc" } } } }));
   });
 
-  router.post("/subscriptions/reload/undo", async (_req, res) => {
-    const action = await db.subscriptionReload.findFirst({ where: { undoneAt: null }, orderBy: { createdAt: "desc" }, include: { beforeSubscription: true, afterSubscription: true } });
-    if (!action || action.afterSubscription.status !== "active" || action.afterSubscription.updatedAt.getTime() > action.createdAt.getTime()) throw new AppError(409, "The latest reload can no longer be undone because the subscription has changed.");
+  router.post("/subscriptions/reloads/:reloadId/undo", async (req, res) => {
+    const reloadId = Number(req.params.reloadId);
+    if (!Number.isSafeInteger(reloadId) || reloadId < 1) throw new AppError(422, "Choose a valid reload history record.");
+    const [action, current, reloadHistory] = await Promise.all([
+      db.subscriptionReload.findUnique({ where: { id: reloadId }, include: { beforeSubscription: true, afterSubscription: true } }),
+      db.subscription.findFirst({ where: { status: "active" }, orderBy: { createdAt: "desc" } }),
+      db.subscriptionReload.findMany({ where: { undoneAt: null }, orderBy: { createdAt: "desc" } }),
+    ]);
+    if (!action || action.undoneAt || !current) throw new AppError(409, "This reload is already undone or is no longer available.");
+    const activeChain = new Set<number>();
+    let cursorId: string | null = current.id;
+    while (cursorId) {
+      const chainedAction = reloadHistory.find((item) => item.afterSubscriptionId === cursorId);
+      if (!chainedAction) break;
+      activeChain.add(chainedAction.id);
+      cursorId = chainedAction.beforeSubscriptionId;
+    }
+    const newestActiveReload = reloadHistory.find((item) => activeChain.has(item.id));
+    if (!newestActiveReload || current.updatedAt.getTime() > newestActiveReload.createdAt.getTime() || !activeChain.has(action.id)) {
+      throw new AppError(409, "This reload cannot be undone because the active subscription was changed or is no longer in this reload history.");
+    }
     const now = new Date();
+    if (current.id === action.afterSubscriptionId) {
+      await db.$transaction(async (tx) => {
+        await tx.subscription.update({ where: { id: action.afterSubscriptionId }, data: { status: "superseded" } });
+        await tx.subscriptionAlert.updateMany({ where: { subscriptionId: action.afterSubscriptionId, status: { in: ["pending", "failed"] } }, data: { status: "skipped", error: "Reload action was undone." } });
+        await tx.subscription.update({ where: { id: action.beforeSubscriptionId }, data: { status: "active", updatedAt: action.beforeSubscription.updatedAt } });
+        await tx.subscriptionReload.update({ where: { id: action.id }, data: { undoneAt: now } });
+      });
+      await db.subscriptionAlert.updateMany({ where: { subscriptionId: action.beforeSubscriptionId, status: "skipped", error: "Subscription was replaced by a confirmed SIM reload." }, data: { status: "pending", error: null } });
+      await scheduleAlerts(action.beforeSubscription.id, action.beforeSubscription.startDate, action.beforeSubscription.durationDays, action.beforeSubscription.warnDays);
+      res.json({ undone: true, restoredSubscriptionId: action.beforeSubscriptionId });
+      return;
+    }
+    const adjustedDays = current.durationDays - action.daysAdded;
+    if (adjustedDays < 1) throw new AppError(409, "Undo newer reloads first; removing these days would make the active subscription period invalid.");
     await db.$transaction(async (tx) => {
-      await tx.subscription.update({ where: { id: action.afterSubscriptionId }, data: { status: "superseded" } });
-      await tx.subscriptionAlert.updateMany({ where: { subscriptionId: action.afterSubscriptionId, status: { in: ["pending", "failed"] } }, data: { status: "skipped", error: "Reload action was undone." } });
-      await tx.subscription.update({ where: { id: action.beforeSubscriptionId }, data: { status: "active" } });
+      await tx.subscription.update({ where: { id: current.id }, data: { durationDays: adjustedDays, updatedAt: current.updatedAt } });
+      await tx.subscriptionReload.updateMany({
+        where: { beforeSubscriptionId: action.afterSubscriptionId, undoneAt: null },
+        data: { beforeSubscriptionId: action.beforeSubscriptionId },
+      });
       await tx.subscriptionReload.update({ where: { id: action.id }, data: { undoneAt: now } });
     });
-    await db.subscriptionAlert.updateMany({ where: { subscriptionId: action.beforeSubscriptionId, status: "skipped", error: "Subscription was replaced by a confirmed SIM reload." }, data: { status: "pending", error: null } });
-    await scheduleAlerts(action.beforeSubscription.id, action.beforeSubscription.startDate, action.beforeSubscription.durationDays, action.beforeSubscription.warnDays);
-    res.json({ undone: true });
+    await scheduleAlerts(current.id, current.startDate, adjustedDays, current.warnDays);
+    res.json({ undone: true, adjustedSubscriptionId: current.id, removedDays: action.daysAdded });
   });
 
   async function processDueAlerts() {
