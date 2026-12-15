@@ -25,6 +25,7 @@ export default function DashboardPage() {
   const [subscriptionHistory, setSubscriptionHistory] = useState<SubscriptionBundle["history"]>([]);
   const [subscriptionAlerts, setSubscriptionAlerts] = useState<SubscriptionAlert[]>([]);
   const [activityRange, setActivityRange] = useState<"24h" | "7d">("7d");
+  const [summaryRange, setSummaryRange] = useState<"24h" | "7d">("24h");
   const [refreshSeconds, setRefreshSeconds] = useState<15 | 30 | 60>(15);
 
   useEffect(() => {
@@ -106,10 +107,11 @@ export default function DashboardPage() {
     return () => { controller.abort(); clearInterval(timer); };
   }, [authenticated]);
 
-  const totals = useMemo(() => (summary?.applications ?? []).reduce(
+  const summaryApplications = summaryRange === "24h" ? summary?.applications ?? [] : summary?.applications7d ?? [];
+  const totals = useMemo(() => summaryApplications.reduce(
     (sum, app) => ({ requests: sum.requests + app.requests, sent: sum.sent + app.sent, failed: sum.failed + app.failed, pending: sum.pending + app.pending }),
     { requests: 0, sent: 0, failed: 0, pending: 0 },
-  ), [summary]);
+  ), [summaryApplications]);
   const activityData = activityRange === "24h" ? summary?.hours ?? [] : summary?.days ?? [];
   const maxActivity = Math.max(1, ...activityData.map((item) => item.sent + item.failed));
 
@@ -196,7 +198,15 @@ export default function DashboardPage() {
         <div className="mt-3 divide-y divide-line border-t border-line">{subscriptionHistory.map((item) => <div key={item.id} className="flex flex-wrap justify-between gap-2 py-3 text-xs"><span>Reloaded {new Date(`${item.startDate.slice(0, 10)}T00:00:00`).toLocaleDateString()} · {item.unlimited ? "Unlimited" : `${number(item.smsRemaining)} / ${number(item.smsTotal)} SMS`}</span><span className="text-ink/50">{item.alerts.filter((alert) => alert.status === "sent").length} reminders sent</span></div>)}</div>
       </details>}
 
-      <section aria-label="Message summary" className="grid gap-4 lg:grid-cols-3">
+      <section aria-label="Message summary" className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div><h2 className="text-sm font-semibold text-ink/75">Message summary</h2><p className="mt-0.5 text-xs text-ink/45">Totals and application figures for the selected period.</p></div>
+          <div className="inline-flex rounded-lg border border-line bg-[#f7f8f5] p-0.5" aria-label="Summary time range">
+            <button type="button" aria-pressed={summaryRange === "24h"} onClick={() => setSummaryRange("24h")} className={`rounded-md px-2.5 py-1.5 text-[11px] font-medium transition ${summaryRange === "24h" ? "bg-white text-ink shadow-sm" : "text-ink/50 hover:text-ink"}`}>24 hours</button>
+            <button type="button" aria-pressed={summaryRange === "7d"} onClick={() => setSummaryRange("7d")} className={`rounded-md px-2.5 py-1.5 text-[11px] font-medium transition ${summaryRange === "7d" ? "bg-white text-ink shadow-sm" : "text-ink/50 hover:text-ink"}`}>7 days</button>
+          </div>
+        </div>
+        <div className="grid gap-4 lg:grid-cols-3">
         {stats.map(({ label, value, note, icon: Icon, style }, index) => (
           <article key={label} className={`dashboard-stat ${style} dashboard-reveal`} style={{ animationDelay: `${index * 75}ms` }}>
             <div className="flex items-start justify-between gap-4">
@@ -211,6 +221,7 @@ export default function DashboardPage() {
             </div>
           </article>
         ))}
+        </div>
       </section>
 
       <section id="message-activity" className="dashboard-panel dashboard-reveal scroll-mt-5" style={{ animationDelay: "180ms" }}>
@@ -258,7 +269,7 @@ export default function DashboardPage() {
           <div>
             <div className="flex items-center gap-2"><span className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-[#edf1ed] text-ink/70"><Send className="h-4 w-4" /></span><h2 className="text-base font-semibold tracking-tight text-ink">Requests by application</h2></div>
           </div>
-          <span className="ml-10 w-fit rounded-lg border border-line px-2.5 py-1.5 text-[11px] font-semibold tabular-nums text-ink/55">{summary ? `${summary.applications.length} ${summary.applications.length === 1 ? "APP" : "APPS"}` : "—"}</span>
+          <span className="ml-10 w-fit rounded-lg border border-line px-2.5 py-1.5 text-[11px] font-semibold tabular-nums text-ink/55">{summary ? `${summaryApplications.length} ${summaryApplications.length === 1 ? "APP" : "APPS"} · ${summaryRange === "24h" ? "24 HOURS" : "7 DAYS"}` : "—"}</span>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full min-w-[650px] text-sm">
@@ -266,12 +277,12 @@ export default function DashboardPage() {
               <th className="px-6 py-3.5">Application</th><th className="px-4 py-3.5 text-right">Requests</th><th className="px-4 py-3.5 text-right">Submitted</th><th className="px-4 py-3.5 text-right">Unsuccessful</th><th className="px-6 py-3.5">Delivery rate</th>
             </tr></thead>
             <tbody>
-              {summary?.applications.map((app) => <tr key={app.application} className="border-b border-line/70 last:border-0 transition-colors hover:bg-[#fafbf9]">
+              {summaryApplications.map((app) => <tr key={app.application} className="border-b border-line/70 last:border-0 transition-colors hover:bg-[#fafbf9]">
                 <td className="px-6 py-4"><span className="flex items-center gap-3"><span className="flex h-8 w-8 items-center justify-center rounded-[9px] bg-[#eef3ef] text-[11px] font-semibold uppercase text-sent">{app.application.slice(0, 1)}</span><span className="font-medium text-ink">{app.application}</span></span></td>
                 <td className="px-4 py-4 text-right font-mono text-[13px] tabular-nums text-ink/70">{number(app.requests)}</td><td className="px-4 py-4 text-right font-mono text-[13px] tabular-nums text-sent">{number(app.sent)}</td><td className="px-4 py-4 text-right font-mono text-[13px] tabular-nums text-failed">{number(app.failed)}</td>
                 <td className="px-6 py-4"><div className="flex min-w-36 items-center gap-3"><div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[#e9ede8]"><div className="h-full rounded-full bg-sent transition-[width] duration-500" style={{ width: percent(app.sent, app.requests) }} /></div><span className="w-10 text-right font-mono text-xs tabular-nums text-ink/60">{percent(app.sent, app.requests)}</span></div></td>
               </tr>)}
-              {summary?.applications.length === 0 && <tr><td colSpan={5} className="px-6 py-12 text-center"><span className="mx-auto flex h-10 w-10 items-center justify-center rounded-xl bg-[#f1f4f0] text-ink/45"><Hourglass className="h-4 w-4" /></span><p className="mt-3 font-medium text-ink/75">No application activity yet</p><p className="mt-1 text-xs text-ink/50">Applications and request history will appear here.</p></td></tr>}
+              {summary && summaryApplications.length === 0 && <tr><td colSpan={5} className="px-6 py-12 text-center"><span className="mx-auto flex h-10 w-10 items-center justify-center rounded-xl bg-[#f1f4f0] text-ink/45"><Hourglass className="h-4 w-4" /></span><p className="mt-3 font-medium text-ink/75">No application activity yet</p><p className="mt-1 text-xs text-ink/50">Applications and request history will appear here.</p></td></tr>}
               {!summary && <tr><td colSpan={5} className="px-6 py-8 text-center text-sm text-ink/50">Loading gateway activity…</td></tr>}
             </tbody>
           </table>

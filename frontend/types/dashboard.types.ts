@@ -22,6 +22,7 @@ export interface DashboardSummary {
   generatedAt: string;
   writeFailed: boolean;
   applications: DashboardApplication[];
+  applications7d: DashboardApplication[];
   hours: DashboardHour[];
   days: DashboardDay[];
 }

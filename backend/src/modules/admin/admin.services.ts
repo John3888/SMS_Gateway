@@ -37,10 +37,15 @@ export function createAudit(applications: string[], admin: NonNullable<ReturnTyp
     const firstHour = Math.floor(now.getTime() / hour) - 23;
 
     await pending;
-    const [groups, dailyEvents, historicalApps] = await Promise.all([
+    const [groups, weeklyGroups, dailyEvents, historicalApps] = await Promise.all([
       db.requestRecord.groupBy({
         by: ["application", "status"],
         where: { created: { gte: since24Hours } },
+        _count: { _all: true },
+      }),
+      db.requestRecord.groupBy({
+        by: ["application", "status"],
+        where: { created: { gte: firstDay } },
         _count: { _all: true },
       }),
       db.requestEvent.findMany({
@@ -54,15 +59,18 @@ export function createAudit(applications: string[], admin: NonNullable<ReturnTyp
     ]);
 
     const appNames = [...new Set([...applications, ...historicalApps.map((item) => item.application)])].sort();
-    const appStats = new Map(appNames.map((application) => [application, { application, requests: 0, sent: 0, failed: 0, pending: 0 }]));
-    for (const group of groups) {
-      const stats = appStats.get(group.application)!;
-      const count = group._count._all;
-      stats.requests += count;
-      if (group.status === "submitted") stats.sent += count;
-      else if (["failed", "expired", "cancelled", "unknown"].includes(group.status)) stats.failed += count;
-      else stats.pending += count;
-    }
+    const aggregate = (rows: typeof groups) => {
+      const statsByApp = new Map(appNames.map((application) => [application, { application, requests: 0, sent: 0, failed: 0, pending: 0 }]));
+      for (const group of rows) {
+        const stats = statsByApp.get(group.application)!;
+        const count = group._count._all;
+        stats.requests += count;
+        if (group.status === "submitted") stats.sent += count;
+        else if (["failed", "expired", "cancelled", "unknown"].includes(group.status)) stats.failed += count;
+        else stats.pending += count;
+      }
+      return [...statsByApp.values()];
+    };
 
     const days = Array.from({ length: 7 }, (_, index) => ({
       at: new Date(firstDay.getTime() + index * day).toISOString(), sent: 0, failed: 0,
@@ -85,7 +93,7 @@ export function createAudit(applications: string[], admin: NonNullable<ReturnTyp
       }
     }
 
-    res.json({ generatedAt: now.toISOString(), writeFailed, applications: [...appStats.values()], hours, days });
+    res.json({ generatedAt: now.toISOString(), writeFailed, applications: aggregate(groups), applications7d: aggregate(weeklyGroups), hours, days });
   });
   router.get("/requests", async (req, res) => {
     pruneQueue();
