@@ -14,7 +14,7 @@ services:
       PORT: "5400"
       APP_KEYS_FILE: "/app/app-keys.json"
     volumes:
-      - ./backend/app-keys.json:/app/app-keys.json:ro
+      - ./backend/app-keys.json:/app/app-keys.json
     extra_hosts:
       - "host.docker.internal:host-gateway"
     command: >

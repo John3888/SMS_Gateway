@@ -10,8 +10,31 @@ import { defaultSubscription, subscriptionStatus, type Subscription, type Subscr
 import { readDashboardPreferences } from "@/lib/dashboard-preferences";
 import Link from "next/link";
 
+type DashboardSocket = {
+  on(event: "connect" | "disconnect" | "connect_error", listener: (...args: unknown[]) => void): DashboardSocket;
+  on(event: "dashboard:summary", listener: (summary: DashboardSummary) => void): DashboardSocket;
+  disconnect(): void;
+};
+type SocketClientFactory = (url: string, options: { path: string; withCredentials: boolean }) => DashboardSocket;
+declare global { interface Window { io?: SocketClientFactory } }
+
 const number = (value: number) => value.toLocaleString("en-US");
 const percent = (value: number, total: number) => `${total ? ((value / total) * 100).toFixed(1) : "0.0"}%`;
+const safeCount = (value: unknown) => typeof value === "number" && Number.isFinite(value) ? value : 0;
+function normalizeApplications(value: unknown): DashboardSummary["applications"] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((row: unknown) => {
+    if (!row || typeof row !== "object" || typeof (row as { application?: unknown }).application !== "string") return [];
+    const app = row as Record<string, unknown>;
+    return [{
+      application: app.application as string,
+      requests: safeCount(app.requests),
+      sent: safeCount(app.sent),
+      failed: safeCount(app.failed),
+      pending: safeCount(app.pending),
+    }];
+  });
+}
 
 export default function DashboardPage() {
   const router = useRouter();
@@ -27,6 +50,7 @@ export default function DashboardPage() {
   const [activityRange, setActivityRange] = useState<"24h" | "7d">("7d");
   const [summaryRange, setSummaryRange] = useState<"24h" | "7d">("24h");
   const [refreshSeconds, setRefreshSeconds] = useState<15 | 30 | 60>(15);
+  const [socketConnected, setSocketConnected] = useState(false);
 
   useEffect(() => {
     const syncPreferences = () => {
@@ -64,7 +88,14 @@ export default function DashboardPage() {
     setLoading(true);
     try {
       const result = await adminGet<DashboardSummary>("summary", signal);
-      if (!signal?.aborted) { setSummary(result); setError(""); }
+      if (!signal?.aborted) {
+        setSummary({
+          ...result,
+          applications: normalizeApplications(result?.applications),
+          applications7d: normalizeApplications(result?.applications7d),
+        });
+        setError("");
+      }
     } catch (cause) {
       if (signal?.aborted) return;
       if (cause instanceof SessionExpired) { setAuthenticated(false); setSummary(null); }
@@ -77,9 +108,73 @@ export default function DashboardPage() {
   useEffect(() => {
     if (!authenticated) return;
     const controller = new AbortController();
-    void refresh(controller.signal);
-    const timer = setInterval(() => void refresh(controller.signal), refreshSeconds * 1000);
-    return () => { controller.abort(); clearInterval(timer); };
+    const initialRefresh = window.setTimeout(() => void refresh(controller.signal), 0);
+    let fallbackTimer: ReturnType<typeof setInterval> | undefined;
+    let scriptRetryTimer: number | undefined;
+    let socket: DashboardSocket | undefined;
+    let script: HTMLScriptElement | undefined;
+    const startFallback = () => {
+      if (controller.signal.aborted) return;
+      setSocketConnected(false);
+      if (!fallbackTimer) fallbackTimer = setInterval(() => void refresh(controller.signal), refreshSeconds * 1000);
+    };
+    const stopFallback = () => {
+      if (controller.signal.aborted) return;
+      setSocketConnected(true);
+      if (fallbackTimer) clearInterval(fallbackTimer);
+      fallbackTimer = undefined;
+    };
+    const connect = () => {
+      if (controller.signal.aborted) return;
+      // Next's development rewrite proxy can reset Socket.IO polling/upgrade
+      // requests. Connect directly to the gateway in local development; in
+      // production, keep the same-origin reverse-proxy path for HTTPS/cookies.
+      const socketUrl = process.env.NEXT_PUBLIC_SOCKET_URL ||
+        (window.location.port === "3400" || window.location.port === "3000"
+          ? `${window.location.protocol}//${window.location.hostname}:5400`
+          : window.location.origin);
+      if (!window.io) {
+        script = document.createElement("script");
+        script.src = `${socketUrl.replace(/\/$/, "")}/socket.io/socket.io.js`;
+        script.async = true;
+        script.onerror = () => {
+          startFallback();
+          if (!scriptRetryTimer) scriptRetryTimer = window.setTimeout(() => {
+            scriptRetryTimer = undefined;
+            script?.remove();
+            script = undefined;
+            connect();
+          }, refreshSeconds * 1000);
+        };
+        script.onload = connect;
+        document.head.appendChild(script);
+        return;
+      }
+      socket = window.io(socketUrl, { path: "/socket.io", withCredentials: true });
+      socket.on("connect", stopFallback);
+      socket.on("disconnect", startFallback);
+      socket.on("connect_error", startFallback);
+      socket.on("dashboard:summary", (result) => {
+        if (controller.signal.aborted) return;
+        setSummary({
+          ...result,
+          applications: normalizeApplications(result?.applications),
+          applications7d: normalizeApplications(result?.applications7d),
+        });
+        setError("");
+        setLoading(false);
+      });
+    };
+    connect();
+    return () => {
+      controller.abort();
+      window.clearTimeout(initialRefresh);
+      if (fallbackTimer) clearInterval(fallbackTimer);
+      if (scriptRetryTimer) window.clearTimeout(scriptRetryTimer);
+      socket?.disconnect();
+      script?.remove();
+      setSocketConnected(false);
+    };
   }, [authenticated, refresh, refreshSeconds]);
 
   useEffect(() => {
@@ -107,7 +202,10 @@ export default function DashboardPage() {
     return () => { controller.abort(); clearInterval(timer); };
   }, [authenticated]);
 
-  const summaryApplications = summaryRange === "24h" ? summary?.applications ?? [] : summary?.applications7d ?? [];
+  const summaryApplications = useMemo(
+    () => normalizeApplications(summaryRange === "24h" ? summary?.applications : summary?.applications7d),
+    [summary, summaryRange],
+  );
   const totals = useMemo(() => summaryApplications.reduce(
     (sum, app) => ({ requests: sum.requests + app.requests, sent: sum.sent + app.sent, failed: sum.failed + app.failed, pending: sum.pending + app.pending }),
     { requests: 0, sent: 0, failed: 0, pending: 0 },
@@ -148,7 +246,7 @@ export default function DashboardPage() {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <span className="mr-2 flex items-center gap-2 text-xs text-ink/50">
-            <Clock3 className="h-3.5 w-3.5" /> {summary ? `Updated ${new Date(summary.generatedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : "Waiting for data"}
+            <span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${socketConnected ? "bg-sent" : "bg-ink/30"}`} />{socketConnected ? "Live" : "Reconnecting"}<Clock3 className="ml-2 h-3.5 w-3.5" /> {summary ? `Updated ${new Date(summary.generatedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : "Waiting for data"}
           </span>
           <button type="button" onClick={() => void refresh()} disabled={loading} className="inline-flex h-10 items-center gap-2 rounded-xl border border-line bg-white px-3.5 text-sm font-medium text-ink shadow-sm transition hover:border-sent/30 hover:bg-[#f8fbf9] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sent/30 disabled:cursor-wait disabled:opacity-60">
             <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} /> {loading ? "Refreshing" : "Refresh"}

@@ -11,7 +11,10 @@ const nextConfig: NextConfig = {
   allowedDevOrigins: localAddresses,
   async rewrites() {
     const backend = process.env.GATEWAY_ORIGIN || "http://192.168.1.108:5400";
-    return [{ source: "/api/:path*", destination: backend + "/api/:path*" }];
+    return [
+      { source: "/api/:path*", destination: backend + "/api/:path*" },
+      { source: "/socket.io/:path*", destination: backend + "/socket.io/:path*" },
+    ];
   },
   experimental: {
     agentFeedback: true,

@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { integer, validateConfig } from "./settings.js";
 import type { GatewayConfig } from "../types/gateway.types.js";
@@ -7,19 +7,24 @@ export { validateConfig } from "./settings.js";
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig {
   let apps: unknown;
   try {
-    apps = env.APP_KEYS
-      ? JSON.parse(env.APP_KEYS)
-      : JSON.parse(readFileSync(resolve(env.APP_KEYS_FILE || "./app-keys.json"), "utf8"));
+    const keyFile = resolve(env.APP_KEYS_FILE || "./app-keys.json");
+    if (env.APP_KEYS) apps = JSON.parse(env.APP_KEYS);
+    else if (existsSync(keyFile)) apps = JSON.parse(readFileSync(keyFile, "utf8"));
+    else if (env.DATABASE_URL) apps = [];
+    else throw new Error("No application configuration file");
   } catch {
     throw new Error(
       "Configure APP_KEYS JSON or APP_KEYS_FILE; run npm run setup for a new installation",
     );
   }
+  if (env.DATABASE_URL && !env.APP_SECRET_ENCRYPTION_KEY) throw new Error("Configure APP_SECRET_ENCRYPTION_KEY; run npm run setup to generate it.");
   return validateConfig({
     host: env.HOST || "127.0.0.1",
     port: integer(env.PORT, 8500, 1, 65535, "PORT"),
     apps,
+    databaseAuth: Boolean(env.DATABASE_URL),
     deviceKey: env.DEVICE_KEY,
+    appSecretEncryptionKey: env.APP_SECRET_ENCRYPTION_KEY || env.DEVICE_KEY,
     limits: {
       MAX_PENDING: env.MAX_PENDING,
       GLOBAL_SMS_PER_MINUTE: env.GLOBAL_SMS_PER_MINUTE,

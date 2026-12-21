@@ -52,10 +52,8 @@ export function createRealtime(
     } catch {
       return rejectUpgrade(socket, 400, "Bad Request");
     }
-    if (isClosing() || path !== "/device/ws") {
-      log(`Rejected WebSocket upgrade for ${path}: ${isClosing() ? "server is shutting down" : "unknown path"}.`);
-      return rejectUpgrade(socket, 404, "Not Found");
-    }
+    if (path !== "/device/ws") return;
+    if (isClosing()) return rejectUpgrade(socket, 503, "Service Unavailable");
     if (!matchesToken(req.headers.authorization, config.deviceKey)) {
       log("Rejected WebSocket upgrade: invalid or missing device authorization.");
       return rejectUpgrade(socket, 401, "Unauthorized");

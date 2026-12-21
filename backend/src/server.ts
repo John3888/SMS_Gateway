@@ -10,7 +10,7 @@ try {
   gateway = createGateway(config);
   const address = await gateway.listen();
   console.log(
-    `SMS backend listening on ${address.address}:${address.port}; device WebSocket path /device/ws`,
+    `SMS backend listening on ${address.address}:${address.port}; device WebSocket path /device/ws; authenticated dashboard Socket.IO path /socket.io`,
   );
 } catch (error) {
   console.error(

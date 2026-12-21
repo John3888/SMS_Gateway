@@ -11,9 +11,9 @@ export interface QueueLimits {
 export type QueueLimitsInput = Partial<Record<keyof QueueLimits, unknown>>;
 
 export interface ApplicationConfig {
-  webhook?: { url: string; secret: string };
+  webhook?: { url: string; secret?: string };
   id: string;
-  key: string;
+  key?: string;
   rate_per_minute: number;
   burst: number;
   daily_limit: number;
@@ -23,6 +23,8 @@ export interface ApplicationConfig {
 export interface GatewayOptions {
   apps: unknown;
   deviceKey: unknown;
+  appSecretEncryptionKey?: unknown;
+  databaseAuth?: boolean;
   host?: string;
   port?: number;
   limits?: QueueLimitsInput;
@@ -32,6 +34,8 @@ export interface GatewayOptions {
 export interface GatewayConfig {
   apps: ApplicationConfig[];
   deviceKey: string;
+  appSecretEncryptionKey: string;
+  databaseAuth: boolean;
   host?: string;
   port?: number;
   limits: QueueLimits;

@@ -11,8 +11,16 @@ const dummyHash = Buffer.alloc(64);
 
 export function authenticationRoutes(admin: NonNullable<ReturnType<typeof loadAdminConfig>>) {
   const router = Router();
-  const sessions = new Map<string, number>();
-  const cookie = { httpOnly: true, sameSite: "strict" as const, secure: admin.secureCookie, path: "/api/admin" };
+  const sessions = new Map<string, { expires: number; username: string }>();
+  const reauthFailures = new Map<string, { count: number; resetAt: number }>();
+  const sessionEndListeners = new Set<(sessionId: string) => void>();
+  const endSession = (sessionId: string) => {
+    if (!sessions.delete(sessionId)) return;
+    reauthFailures.delete(sessionId);
+    for (const listener of sessionEndListeners) listener(sessionId);
+  };
+  const cookie = { httpOnly: true, sameSite: "strict" as const, secure: admin.secureCookie, path: "/" };
+  const legacyCookie = { ...cookie, path: "/api/admin" };
   let failures = 0;
   let windowEnd = 0;
 
@@ -29,27 +37,62 @@ export function authenticationRoutes(admin: NonNullable<ReturnType<typeof loadAd
     const matches = await verifyPassword(body.password, user?.passwordSalt ?? dummySalt.toString("hex"), user?.passwordHash ?? dummyHash.toString("hex"));
     if (!user?.isActive || !matches) { failures++; res.sendStatus(401); return; }
 
-    for (const [id, expires] of sessions) if (expires <= now) sessions.delete(id);
-    if (sessions.size >= 128) sessions.delete(sessions.keys().next().value!);
+    for (const [id, session] of sessions) if (session.expires <= now) endSession(id);
+    if (sessions.size >= 128) endSession(sessions.keys().next().value!);
     const token = randomBytes(32).toString("hex");
-    sessions.set(token, now + lifetime);
-    res.cookie(cookieName, token, { ...cookie, maxAge: lifetime }).sendStatus(204);
+    sessions.set(token, { expires: now + lifetime, username });
+    res.clearCookie(cookieName, legacyCookie).cookie(cookieName, token, { ...cookie, maxAge: lifetime }).sendStatus(204);
   });
 
   router.use((req, res, next) => {
     const token = req.headers.cookie?.match(/(?:^|;\s*)gateway_session=([a-f0-9]{64})(?:;|$)/)?.[1];
-    if (!token || (sessions.get(token) ?? 0) <= Date.now()) { if (token) sessions.delete(token); }
-    else res.locals.sessionId = token;
+    const session = token ? sessions.get(token) : undefined;
+    if (!token || !session || session.expires <= Date.now()) { if (token) sessions.delete(token); }
+    else { res.locals.sessionId = token; res.locals.adminUsername = session.username; }
     next();
   });
-  router.get("/authentication/session", (_req, res) => res.json({ authenticated: Boolean(res.locals.sessionId) }));
+  router.get("/authentication/session", (_req, res) => {
+    const sessionId = res.locals.sessionId as string | undefined;
+    const session = sessionId ? sessions.get(sessionId) : undefined;
+    if (session && session.expires > Date.now()) res.cookie(cookieName, sessionId!, { ...cookie, maxAge: session.expires - Date.now() });
+    res.json({ authenticated: Boolean(session && session.expires > Date.now()) });
+  });
   router.use((_req, res, next) => res.locals.sessionId ? next() : res.sendStatus(401));
   router.post("/authentication/logout", (_req, res) => {
-    sessions.delete(res.locals.sessionId);
-    res.clearCookie(cookieName, cookie).sendStatus(204);
+    endSession(res.locals.sessionId);
+    res.clearCookie(cookieName, legacyCookie).clearCookie(cookieName, cookie).sendStatus(204);
   });
   return {
     router,
+    isSessionValid(sessionId: string | undefined) {
+      const session = sessionId ? sessions.get(sessionId) : undefined;
+      return Boolean(session && session.expires > Date.now());
+    },
+    onSessionEnd(listener: (sessionId: string) => void) {
+      sessionEndListeners.add(listener);
+      return () => sessionEndListeners.delete(listener);
+    },
+    sessionExpiry(sessionId: string | undefined) {
+      const session = sessionId ? sessions.get(sessionId) : undefined;
+      return session && session.expires > Date.now() ? session.expires : null;
+    },
+    async verifyCurrentPassword(sessionId: string | undefined, password: unknown) {
+      if (!sessionId || typeof password !== "string" || password.length > 1024) return false;
+      const session = sessions.get(sessionId);
+      if (!session || session.expires <= Date.now()) return false;
+      const now = Date.now();
+      const failures = reauthFailures.get(sessionId);
+      if (failures && failures.resetAt <= now) reauthFailures.delete(sessionId);
+      else if (failures && failures.count >= 5) return false;
+      const user = await db.adminUser.findUnique({ where: { username: session.username } });
+      const matches = Boolean(user?.isActive && await verifyPassword(password, user.passwordSalt, user.passwordHash));
+      if (matches) reauthFailures.delete(sessionId);
+      else {
+        const current = reauthFailures.get(sessionId);
+        reauthFailures.set(sessionId, { count: current && current.resetAt > now ? current.count + 1 : 1, resetAt: current && current.resetAt > now ? current.resetAt : now + 60000 });
+      }
+      return matches;
+    },
     async initialize() {
       const count = await db.adminUser.count();
       if (count === 0 && admin.bootstrapUsername && admin.bootstrapPassword) {

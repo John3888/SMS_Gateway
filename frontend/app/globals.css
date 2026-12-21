@@ -1,5 +1,7 @@
 @import "tailwindcss";
 
+:root { --font-plex: Inter, "Segoe UI", Arial, sans-serif; }
+
 @theme {
   --font-sans: var(--font-plex), system-ui, sans-serif;
   --color-ink: #17352f;

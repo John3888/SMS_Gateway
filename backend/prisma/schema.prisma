@@ -27,6 +27,38 @@ model AdminUser {
   @@index([isActive])
 }
 
+model ApplicationCredential {
+  id String @id @default(uuid()) @db.Char(36)
+  applicationId String @db.VarChar(32)
+  application GatewayApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  tokenHash String @unique @db.Char(64)
+  tokenCipher String? @db.Text
+  tokenIv String? @db.Char(24)
+  tokenTag String? @db.Char(32)
+  active Boolean @default(true)
+  createdAt DateTime @default(now()) @db.DateTime(3)
+  revokedAt DateTime? @db.DateTime(3)
+  @@index([applicationId, active])
+}
+
+model GatewayApplication {
+  id String @id @db.VarChar(32)
+  ratePerMinute Int @default(10)
+  burst Int @default(5)
+  dailyLimit Int @default(200)
+  maxPending Int @default(20)
+  webhookUrl String? @db.VarChar(2048)
+  webhookSecretCipher String? @db.Text
+  webhookSecretIv String? @db.Char(24)
+  webhookSecretTag String? @db.Char(32)
+  enabled Boolean @default(true)
+  managed Boolean @default(false)
+  createdAt DateTime @default(now()) @db.DateTime(3)
+  updatedAt DateTime @updatedAt @db.DateTime(3)
+  credentials ApplicationCredential[]
+  @@index([enabled, createdAt])
+}
+
 model Subscription {
   id String @id @default(uuid()) @db.Char(36)
   startDate DateTime @db.Date

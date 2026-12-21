@@ -9,11 +9,13 @@ import { SmsService } from "./modules/sms/sms.services.js";
 import { createRealtime } from "./realtime.js";
 import { createRoutes } from "./routes.js";
 import { createWebhooks } from "./hooks/sms.webhooks.js";
+import { ApplicationRegistry } from "./modules/applications/application.registry.js";
 export function createGateway(options: GatewayOptions) {
-  const config = validateConfig(options);
   const admin = loadAdminConfig();
+  const config = validateConfig({ ...options, databaseAuth: Boolean(admin) });
+  const applications = new ApplicationRegistry(config.apps);
   let audit: ReturnType<typeof createAudit> | null = null;
-  const hooks = createWebhooks(config.apps);
+  const hooks = createWebhooks(applications);
   const queue: SmsService = new SmsService(config.limits, options.clock, job => {
     audit?.record(job);
     if (job.completed_at !== undefined) hooks.notify(job);
@@ -28,12 +30,14 @@ export function createGateway(options: GatewayOptions) {
   let closing = false;
   const realtime = createRealtime(server, queue, config, () => closing);
   if (admin) audit = createAudit(
-    config.apps.map((app) => app.id), admin, () => queue.prune(),
+    applications, admin, config.appSecretEncryptionKey, config.limits.MAX_PENDING, () => queue.prune(),
     (phone, message, key) => {
-      const result = queue.enqueue(config.apps[0]!, { phone, message, idempotency_key: key, ttl_seconds: 86400 });
+      const application = applications.list()[0];
+      if (!application) throw new Error("Configure a third-party application before sending SIM reminders.");
+      const result = queue.enqueue(application, { phone, message, idempotency_key: key, ttl_seconds: 86400 });
       if (result.created) realtime.notify();
       return result.job;
-    },
+    }, server,
   );
   app.use((_req, res, next) => {
     res.set("Cache-Control", "no-store");
@@ -43,7 +47,7 @@ export function createGateway(options: GatewayOptions) {
     next(closing ? new AppError(503, "Backend is stopping") : undefined),
   );
   if (audit) app.use("/api/admin", audit.router);
-  app.use(createRoutes(config, queue, realtime));
+  app.use(createRoutes(config, queue, realtime, applications, Boolean(admin)));
   app.use((_req, _res, next) => next(new AppError(404, "Endpoint not found")));
   app.use(errorHandler);
   return {
@@ -62,7 +66,7 @@ export function createGateway(options: GatewayOptions) {
         };
         const onListening = () => {
           server.off("error", onError);
-          if (audit || config.apps.some(app => app.webhook)) expiryTimer = setInterval(() => {
+          if (audit || applications.list().some(app => app.webhook)) expiryTimer = setInterval(() => {
             queue.prune();
             if (audit) void audit.processDueAlerts().catch((error) => console.error("Subscription reminder scheduler failed", error));
           }, audit ? 30000 : 1000).unref();

@@ -1,9 +1,9 @@
 import { createHmac } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
-import type { ApplicationConfig } from "../types/gateway.types.js";
 import type { SmsJob } from "../modules/sms/sms.types.js";
+import type { ApplicationRegistry } from "../modules/applications/application.registry.js";
 
-type Webhook = NonNullable<ApplicationConfig["webhook"]>;
+type Webhook = { url: string; secret: string };
 
 async function deliver(hook: Webhook, body: string) {
   const signature = createHmac("sha256", hook.secret).update(body).digest("hex");
@@ -30,12 +30,13 @@ async function deliver(hook: Webhook, body: string) {
   throw new Error("Callback was not acknowledged");
 }
 
-export function createWebhooks(apps: ApplicationConfig[]) {
+export function createWebhooks(applications: ApplicationRegistry) {
   const pending = new Set<Promise<void>>();
   return {
     notify(job: SmsJob) {
-      const hook = apps.find(app => app.id === job.app_id)?.webhook;
-      if (!hook) return;
+      const hook = applications.get(job.app_id)?.webhook;
+      if (!hook || !hook.secret) return;
+      const signingHook = { url: hook.url, secret: hook.secret };
       const body = JSON.stringify({
         event: "sms.completed",
         event_id: job.id + ":completed",
@@ -47,7 +48,7 @@ export function createWebhooks(apps: ApplicationConfig[]) {
         modem_reference: job.modem_reference ?? null,
         error: job.error ?? null,
       });
-      const attempt = deliver(hook, body)
+      const attempt = deliver(signingHook, body)
         .catch(() => console.error("Webhook delivery failed for", job.app_id, job.id))
         .finally(() => pending.delete(attempt));
       pending.add(attempt);

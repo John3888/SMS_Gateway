@@ -4,6 +4,7 @@ import { FormEvent, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { ArrowLeftRight, CalendarClock, CircleAlert, Clock3, RotateCcw, Save, Smartphone, Undo2 } from "lucide-react";
 import { adminGet, adminRequest } from "@/services/admin.services";
+import { ConfirmationDialog, useConfirmation } from "@/components/confirmation-dialog";
 import { defaultSubscription, subscriptionStatus, type Subscription, type SubscriptionBundle, type SubscriptionReloadRecord } from "@/lib/subscription";
 
 const inputClass = "mt-1.5 block w-full rounded-lg border border-line bg-white px-3 py-2.5 text-sm text-ink outline-none transition placeholder:text-ink/35 focus:border-sent focus:ring-2 focus:ring-sent/15 disabled:opacity-60";
@@ -27,6 +28,7 @@ export default function SimSubscriptionPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const confirmation = useConfirmation();
 
   const refresh = useCallback(async (signal?: AbortSignal) => {
     const data = await adminGet<SubscriptionBundle>("subscriptions", signal);
@@ -69,7 +71,7 @@ export default function SimSubscriptionPage() {
     const projectedExpiry = expiry ? new Date(`${expiry}T00:00:00Z`) : new Date();
     const currentDays = Math.max(0, Math.ceil((projectedExpiry.getTime() - new Date(`${today()}T00:00:00Z`).getTime()) / 86400000));
     projectedExpiry.setUTCDate(projectedExpiry.getUTCDate() + extraDays);
-    if (!window.confirm(`Confirm that the SIM has been reloaded? This records ${extraDays} added days and updates the expiry to ${projectedExpiry.toISOString().slice(0, 10)} (including ${currentDays} days already remaining).`)) return;
+    if (!await confirmation.confirm({ title: "Record SIM reload?", description: `This records ${extraDays} added days. There are ${currentDays} days remaining now, and the tracked expiry will move to ${projectedExpiry.toISOString().slice(0, 10)}.`, confirmLabel: "Record reload" })) return;
     setBusy(true); setError(""); setNotice("");
     try {
       await adminRequest("subscriptions/reload", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(form) });
@@ -80,7 +82,7 @@ export default function SimSubscriptionPage() {
   }
 
   async function undoReload(reload: SubscriptionReloadRecord) {
-    if (!window.confirm(`Undo the SIM reload recorded ${dateLabel(reload.createdAt)} that added ${reload.daysAdded} days? The active expiry and reminder schedule will be adjusted.`)) return;
+    if (!await confirmation.confirm({ title: "Undo this SIM reload?", description: `Remove the ${reload.daysAdded} days added on ${dateLabel(reload.createdAt)}? The active expiry and its reminder schedule will be adjusted.`, confirmLabel: "Undo reload", tone: "danger" })) return;
     setBusy(true); setError(""); setNotice("");
     try {
       await adminRequest(`subscriptions/reloads/${reload.id}/undo`, { method: "POST" });
@@ -102,6 +104,7 @@ export default function SimSubscriptionPage() {
 
     {error && <p role="alert" className="rounded-lg border border-failed/20 bg-failed/5 px-4 py-3 text-sm text-failed">{error}</p>}
     {notice && <p role="status" className="rounded-lg border border-sent/20 bg-sent/5 px-4 py-3 text-sm text-sent">{notice}</p>}
+    <ConfirmationDialog options={confirmation.options} onClose={confirmation.close} />
     {loading ? <div className={`${panelClass} p-8 text-sm text-ink/50`}>Loading subscription…</div> : <>
       <section className={panelClass}>
         <div className="flex flex-wrap items-start justify-between gap-4 border-b border-line bg-[#fafbf9] px-6 py-5"><div className="flex gap-3"><span className="grid h-10 w-10 place-items-center rounded-lg bg-sent/10 text-sent"><Smartphone className="h-5 w-5" /></span><div><p className="text-[11px] font-semibold uppercase tracking-[.14em] text-sent">Active tracker</p><h2 className="mt-0.5 text-lg font-semibold">{bundle.current ? "Subscription and SMS allowance" : "Set up SIM load monitoring"}</h2></div></div>{bundle.current && <div className="text-right text-xs text-ink/50">{status?.expiryDate && <>Expires <strong className="font-semibold text-ink/75">{status.expiryDate.toLocaleDateString()}</strong></>}</div>}</div>
