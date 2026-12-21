@@ -15,7 +15,7 @@ type DashboardSocket = {
   on(event: "dashboard:summary", listener: (summary: DashboardSummary) => void): DashboardSocket;
   disconnect(): void;
 };
-type SocketClientFactory = (url: string, options: { path: string; withCredentials: boolean }) => DashboardSocket;
+type SocketClientFactory = (url: string, options: { path: string; withCredentials: boolean; transports: string[] }) => DashboardSocket;
 declare global { interface Window { io?: SocketClientFactory } }
 
 const number = (value: number) => value.toLocaleString("en-US");
@@ -150,7 +150,10 @@ export default function DashboardPage() {
         document.head.appendChild(script);
         return;
       }
-      socket = window.io(socketUrl, { path: "/socket.io", withCredentials: true });
+      // The deployed Next.js rewrite forwards Engine.IO polling but cannot
+      // reliably tunnel the subsequent WebSocket upgrade. Keep Socket.IO on
+      // polling so the live dashboard stays connected without repeated errors.
+      socket = window.io(socketUrl, { path: "/socket.io", withCredentials: true, transports: ["polling"] });
       socket.on("connect", stopFallback);
       socket.on("disconnect", startFallback);
       socket.on("connect_error", startFallback);
