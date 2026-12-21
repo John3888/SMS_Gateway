@@ -57,6 +57,10 @@ export function createAudit(applications: ApplicationRegistry, admin: NonNullabl
   const authentication = authenticationRoutes(admin);
   const dashboardSocket = new SocketIOServer(server, {
     path: "/socket.io",
+    // The browser's polling requests use /socket.io without a trailing slash.
+    // Accept that exact path instead of letting Express's API auth middleware
+    // treat it as an ordinary request and return 401.
+    addTrailingSlash: false,
     serveClient: true,
     cors: {
       credentials: true,

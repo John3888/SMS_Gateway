@@ -13,6 +13,9 @@ const nextConfig: NextConfig = {
     const backend = process.env.GATEWAY_ORIGIN || "http://192.168.1.108:5400";
     return [
       { source: "/api/:path*", destination: backend + "/api/:path*" },
+      // Socket.IO's Engine.IO polling endpoint uses the bare path for its
+      // handshake; keep an exact rule so it cannot fall through to app routes.
+      { source: "/socket.io", destination: backend + "/socket.io" },
       { source: "/socket.io/:path*", destination: backend + "/socket.io/:path*" },
     ];
   },
