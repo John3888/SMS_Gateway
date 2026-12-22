@@ -301,7 +301,7 @@ export default function DashboardPage() {
 
       <section aria-label="Message summary" className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div><h2 className="text-sm font-semibold text-ink/75">Message summary</h2><p className="mt-0.5 text-xs text-ink/45">Totals and application figures for the selected period.</p></div>
+          <div><h2 className="text-sm font-semibold text-ink/75">Message summary</h2></div>
           <div className="inline-flex rounded-lg border border-line bg-[#f7f8f5] p-0.5" aria-label="Summary time range">
             <button type="button" aria-pressed={summaryRange === "24h"} onClick={() => setSummaryRange("24h")} className={`rounded-md px-2.5 py-1.5 text-[11px] font-medium transition ${summaryRange === "24h" ? "bg-white text-ink shadow-sm" : "text-ink/50 hover:text-ink"}`}>24 hours</button>
             <button type="button" aria-pressed={summaryRange === "7d"} onClick={() => setSummaryRange("7d")} className={`rounded-md px-2.5 py-1.5 text-[11px] font-medium transition ${summaryRange === "7d" ? "bg-white text-ink shadow-sm" : "text-ink/50 hover:text-ink"}`}>7 days</button>
